@@ -32,6 +32,24 @@ A passenger changing trains should never act on stale information.
    how long the driver waits for free if the train slips. The pickup and the ETA home then follow the
    train's live predicted arrival plus the walk to the rank, updated by Flink every minute.
 
+## Screenshots
+
+**A breakdown and a missed connection.** VR 6305 has a technical failure (~27 min late). The connection agent lets
+VR 1680 to Lublin leave on time and routes the passenger via the fastest alternative; the page shows the new arrival
+at the final destination, the live network map, and both agents' decisions with their reasoning.
+
+![Journey Tracker: VR-1244, breakdown, rerouting, live map and agent decisions](docs/images/journey-tracker-breakdown.png)
+
+**Knock-on, explained.** VR 1402 waits 7 minutes for a late feeder; its passengers learn it before leaving home, and
+that their own change in Kraków is still safe.
+
+![Journey Tracker: VR-1079, held departure and safe onward change](docs/images/journey-tracker-knock-on.png)
+
+**Door to door, surge-aware.** The taxi agent books before two trains flood the rank (2× surge), and the pickup and
+home time follow the train's live position.
+
+![Journey Tracker: VR-1039, surge-aware taxi following the train](docs/images/journey-tracker-taxi.png)
+
 ## Architecture
 
 ```
