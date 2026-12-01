@@ -218,15 +218,24 @@ def create_app(lightning, publisher=None) -> FastAPI:
         decisions = [
             d for d in lightning.query(
                 "SELECT connection_id, run_id, station, feeder_train, connecting_train, decision, hold_minutes, "
-                "feeder_delay_min, reasoning, measured_at FROM connection_decisions ORDER BY measured_at DESC LIMIT 5"
+                "feeder_delay_min, transfer_message, reasoning, measured_at FROM connection_decisions "
+                "ORDER BY measured_at DESC LIMIT 40"
             )
             if d["run_id"] == run_id
-        ]
+        ][:8]
+        taxi_decisions = [
+            d for d in _optional(lambda: lightning.query(
+                "SELECT booking_id, run_id, station, decision, driver_waits_min, fare_pln, home_area, reasoning, requested_at "
+                "FROM taxi_decisions ORDER BY requested_at DESC LIMIT 20"
+            )) or []
+            if d.get("run_id") == run_id
+        ][:4]
         trains: dict[str, dict] = {}
         for row in etas:
             if row["run_id"] == run_id:
                 trains.setdefault(row["train_id"], row)
-        return {"trains": list(trains.values()), "latest_decision": decisions[0] if decisions else None}
+        return {"trains": list(trains.values()), "latest_decision": decisions[0] if decisions else None,
+                "decisions": decisions, "taxi_decisions": taxi_decisions}
 
     return app
 

@@ -187,3 +187,19 @@ def test_trip_itinerary_lists_origin_destination_and_change():
 def test_passenger_list_is_served():
     people = TestClient(create_app(FakeLightning([]))).get("/api/passengers").json()
     assert any(p["booking_id"] == "VR-1244" for p in people)
+
+
+def test_network_lists_recent_agent_decisions_of_current_run():
+    class FeedLightning(RoutingLightning):
+        def query(self, sql):
+            if "FROM connection_decisions" in sql:
+                return [{"run_id": "r12011120", "decision": "DEPART", "measured_at": "2026-12-01 11:22:00"},
+                        {"run_id": "r12011120", "decision": "HOLD", "measured_at": "2026-12-01 11:21:00"},
+                        {"run_id": "r12011040", "decision": "HOLD", "measured_at": "2026-12-01 11:00:00"}]
+            if "FROM taxi_decisions" in sql:
+                return [{"run_id": "r12011120", "decision": "BOOK NOW", "requested_at": "2026-12-01 11:21:30"}]
+            return super().query(sql)
+
+    body = TestClient(create_app(FeedLightning("r12011120", []))).get("/api/network").json()
+    assert [d["decision"] for d in body["decisions"]] == ["DEPART", "HOLD"]
+    assert body["taxi_decisions"][0]["decision"] == "BOOK NOW"
