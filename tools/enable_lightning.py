@@ -3,7 +3,7 @@
   confluent login                      # once; enabling a topic needs your user, not an API key
   uv run python -m tools.enable_lightning
 
-Or click "+ Enable" in the Lightning Tables column of the Console's Topics page for the same five topics.
+Or click "+ Enable" in the Lightning Tables column of the Console's Topics page for the same six topics.
 """
 
 import shutil
@@ -18,6 +18,7 @@ TOPICS = {
     "connection_decisions": "Connection hold agent decisions (HOLD or DEPART) with passenger messages",
     "passenger_trips": "Booked itineraries: first leg, change station, second leg",
     "taxi_pickups": "Taxi pickup time per booking, following the train's live predicted arrival",
+    "journey_forecast": "Predicted arrival at each booking's final destination and every wait on the route",
 }
 
 

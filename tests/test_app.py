@@ -143,3 +143,18 @@ def test_trip_shows_latest_taxi_pickup():
                {"booking_id": "VR-1001", "run_id": "r12011040", "message": "new", "updated_at": "2026-12-01 10:44:00"}]
     body = TestClient(create_app(TaxiLightning(_trip(), pickups))).get("/api/trip/VR-1001").json()
     assert body["taxi"]["message"] == "new" and body["taxi_eligible"] is True
+
+
+def test_trip_includes_latest_journey_forecast():
+    class JourneyLightning(TaxiLightning):
+        def query(self, sql):
+            if "FROM journey_forecast" in sql:
+                return [{"booking_id": "VR-1001", "run_id": "r12011040", "headline": "Arrival in Kraków Główny 14:29 (+7 min)",
+                         "waits": "VR 1402 waits 7 min for you", "route_summary": "x", "final_delay_min": "7",
+                         "updated_at": "2026-12-01 10:44:00"},
+                        {"booking_id": "VR-1001", "run_id": "r12011040", "headline": "older", "waits": "",
+                         "route_summary": "x", "final_delay_min": "3", "updated_at": "2026-12-01 10:43:00"}]
+            return super().query(sql)
+
+    body = TestClient(create_app(JourneyLightning(_trip(leg2="VR 1402")))).get("/api/trip/VR-1001").json()
+    assert body["journey"]["headline"] == "Arrival in Kraków Główny 14:29 (+7 min)"

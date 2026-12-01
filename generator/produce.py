@@ -64,6 +64,8 @@ def run_once(pub: Publisher, seed: int) -> None:
         pub.send("connections", conn["connection_id"], conn)
     for trip in scenario.passengers():
         pub.send("passenger_trips", trip["booking_id"], trip)
+    for journey in scenario.journeys():
+        pub.send("journeys", journey["booking_id"], journey)
     pub.flush()
     log.info("run %s: %d connections, %d passengers published", scenario.run_id, 2, len(scenario.passengers()))
     end = scenario.start + scenario.duration()

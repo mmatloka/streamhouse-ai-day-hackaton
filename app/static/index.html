@@ -29,6 +29,8 @@
   table { width:100%; border-collapse:collapse; font-size:14px; } td { padding:7px 0; border-top:1px solid var(--line); vertical-align:top; }
   td:last-child { text-align:right; white-space:nowrap; } .small { color:var(--muted); font-size:12px; }
   .why { margin-top:10px; font-size:13px; color:var(--muted); }
+  .journey { background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-top:12px; }
+  .headline { font-size:20px; font-weight:700; margin:2px 0 4px; }
 </style>
 </head>
 <body>
@@ -74,7 +76,12 @@ async function loadTrip() {
   const t = body;
   fetchedAt = Date.now();
   const order = ["TRAIN_STATUS", "CONNECTION", "DEPARTURE_CHANGE"].filter((k) => t.updates[k]);
-  $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` +
+  const j = t.journey;
+  const journey = j ? `<div class="update journey"><h2>Your whole journey</h2>
+    <div class="headline">${esc(j.headline)}</div>
+    <div class="small">${esc(j.route_summary)}</div>
+    <div class="msg">${Number(j.final_delay_min) >= 1 ? `<span class="badge warn">+${esc(j.final_delay_min)} min at destination</span>` : `<span class="badge ok">On time at destination</span>`} ${esc(j.waits)}</div></div>` : "";
+  $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` + journey +
     order.map((k) => { const u = t.updates[k]; return `<div class="update"><h2>${TITLES[k]} · ${esc(u.train_id)}</h2>${badge(k, u)}<div class="msg">${esc(u.message)}</div></div>`; }).join("") +
     taxiCard(t);
   tick();

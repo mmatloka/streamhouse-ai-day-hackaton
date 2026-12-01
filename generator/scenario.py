@@ -107,22 +107,37 @@ class Scenario:
 
     def _build_passengers(self) -> list[dict]:
         waw, poz = self._connection_defs()
-        krakow_onward = waw["scheduled_departure"] + timedelta(hours=2, minutes=20 + 12)
+        krakow_arr = waw["scheduled_departure"] + timedelta(hours=2, minutes=20)
+        krakow_onward = krakow_arr + timedelta(minutes=12)
+        zakopane_arr = krakow_onward + timedelta(hours=2, minutes=40)
+        wroclaw_arr = poz["scheduled_departure"] + timedelta(hours=2, minutes=10)
+        waw_id, poz_id = waw["connection_id"], poz["connection_id"]
+        # (count, leg1, change station, leg2, leg2 departure,
+        #  role, route summary, final destination, final train, scheduled final arrival, connection, alternative delay)
         groups = [
-            (38, "VR 3510", "Warszawa Centralna", "VR 1402", waw["scheduled_departure"]),
-            (40, "VR 3510", None, None, None),
-            (18, "VR 1402", "Kraków Główny", "VR 6120", krakow_onward),
-            (72, "VR 1402", None, None, None),
-            (25, "VR 2210", "Poznań Główny", "VR 4417", poz["scheduled_departure"]),
-            (30, "VR 2210", None, None, None),
-            (20, "VR 5730", None, None, None),
+            (38, "VR 3510", "Warszawa Centralna", "VR 1402", waw["scheduled_departure"], "TRANSFER",
+             "VR 3510 to Warszawa Centralna · change · VR 1402 to Kraków Główny", "Kraków Główny", "VR 1402", krakow_arr, waw_id, 60),
+            (40, "VR 3510", None, None, None, "SINGLE",
+             "VR 3510 to Warszawa Centralna", "Warszawa Centralna", "VR 3510", self._arrival("VR 3510"), None, 0),
+            (18, "VR 1402", "Kraków Główny", "VR 6120", krakow_onward, "ONBOARD_ONWARD",
+             "VR 1402 to Kraków Główny · change · VR 6120 to Zakopane", "Zakopane", "VR 6120", zakopane_arr, waw_id, 120),
+            (72, "VR 1402", None, None, None, "ONBOARD",
+             "VR 1402 to Kraków Główny", "Kraków Główny", "VR 1402", krakow_arr, waw_id, 0),
+            (25, "VR 2210", "Poznań Główny", "VR 4417", poz["scheduled_departure"], "TRANSFER",
+             "VR 2210 to Poznań Główny · change · VR 4417 to Wrocław Główny", "Wrocław Główny", "VR 4417", wroclaw_arr, poz_id, 45),
+            (30, "VR 2210", None, None, None, "SINGLE",
+             "VR 2210 to Poznań Główny", "Poznań Główny", "VR 2210", self._arrival("VR 2210"), None, 0),
+            (20, "VR 5730", None, None, None, "SINGLE",
+             "VR 5730 to Katowice", "Katowice", "VR 5730", self._arrival("VR 5730"), None, 0),
         ]
-        passengers, n = [], 1001
-        for count, leg1, station, leg2, dep in groups:
+        conns = {c["connection_id"]: c for c in (waw, poz)}
+        passengers, self._journeys, n = [], [], 1001
+        for count, leg1, station, leg2, dep, role, summary, final, final_train, final_arr, conn_id, alt in groups:
             for _ in range(count):
+                booking = f"VR-{n}"
                 passengers.append(
                     {
-                        "booking_id": f"VR-{n}",
+                        "booking_id": booking,
                         "passenger_name": f"{self._rng.choice(FIRST_NAMES)} {self._rng.choice(LAST_NAMES)}",
                         "leg1_train": leg1,
                         "transfer_station": station,
@@ -131,8 +146,31 @@ class Scenario:
                         "run_id": self.run_id,
                     }
                 )
+                conn = conns.get(conn_id)
+                self._journeys.append(
+                    {
+                        "booking_id": booking,
+                        "run_id": self.run_id,
+                        "role": role,
+                        "route_summary": summary,
+                        "current_train": leg1,
+                        "final_destination": final,
+                        "final_train": final_train,
+                        "scheduled_final_arrival": final_arr,
+                        "connection_id": conn_id,
+                        "change_station": station,
+                        "transfer_buffer_min": 6 - 4 if conn_id == waw_id and role == "TRANSFER" else 8 - 5 if role == "TRANSFER" else None,
+                        "onward_train": conn["onward_train"] if role == "ONBOARD_ONWARD" else None,
+                        "onward_slack_min": conn["onward_slack_min"] if role == "ONBOARD_ONWARD" else None,
+                        "alternative_delay_min": alt,
+                    }
+                )
                 n += 1
         return passengers
+
+    def journeys(self) -> list[dict]:
+        """Each booking's whole route, final destination and timetabled final arrival."""
+        return list(self._journeys)
 
     def passengers(self) -> list[dict]:
         return list(self._passengers)

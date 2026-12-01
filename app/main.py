@@ -107,8 +107,12 @@ def create_app(lightning, publisher=None) -> FastAPI:
             "SELECT booking_id, run_id, message, pickup_at, updated_at "
             f"FROM taxi_pickups WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
         ), run_id))
+        journey = _optional(lambda: _newest(lightning.query(
+            "SELECT booking_id, run_id, route_summary, headline, waits, final_delay_min, updated_at "
+            f"FROM journey_forecast WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
+        ), run_id))
         return {"booking_id": booking_id, "passenger_name": first["passenger_name"], "updates": updates,
-                "taxi": taxi, "taxi_eligible": _taxi_target(booking_id, run_id, etas) is not None}
+                "journey": journey, "taxi": taxi, "taxi_eligible": _taxi_target(booking_id, run_id, etas) is not None}
 
     def _taxi_target(booking_id: str, run_id: str | None, etas: list[dict]) -> dict | None:
         """The tracked train the passenger's journey ends on, or None when the trip continues elsewhere."""

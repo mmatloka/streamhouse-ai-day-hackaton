@@ -44,3 +44,15 @@ def test_records_carry_run_id_and_train_arrives():
     assert all(r["run_id"] == s.run_id for r in s.connections() + s.passengers())
     # after ~25 min the feeder has arrived and stops reporting
     assert not [p for p in s.positions(T0 + timedelta(minutes=40)) if p["train_id"] == "VR 3510"]
+
+
+def test_journeys_cover_every_booking_with_final_arrival():
+    s = Scenario(start=T0, seed=7)
+    journeys = {j["booking_id"]: j for j in s.journeys()}
+    assert set(journeys) == {p["booking_id"] for p in s.passengers()}
+    onward = journeys["VR-1079"]
+    assert onward["role"] == "ONBOARD_ONWARD" and onward["final_destination"] == "Zakopane"
+    assert onward["onward_train"] == "VR 6120" and onward["onward_slack_min"] == 12
+    transfer = journeys["VR-1001"]
+    assert transfer["role"] == "TRANSFER" and transfer["transfer_buffer_min"] == 2
+    assert transfer["scheduled_final_arrival"] > T0 + timedelta(hours=2)
