@@ -89,3 +89,57 @@ def test_scenario_run_id_has_seconds():
     from generator.scenario import Scenario
 
     assert Scenario(start=datetime(2026, 12, 1, 12, 0, 5, tzinfo=UTC)).run_id == "r1201120005"
+
+
+class TaxiLightning(RoutingLightning):
+    def __init__(self, trip, pickups=()):
+        super().__init__("r12011040", [_row("TRAIN_STATUS", "2026-12-01 10:44:00.000", "late", train_id="VR 3510")])
+        self.trip, self.pickups = trip, list(pickups)
+
+    def query(self, sql):
+        if "FROM passenger_trips" in sql:
+            return [self.trip]
+        if "FROM taxi_pickups" in sql:
+            return self.pickups
+        if "FROM train_eta" in sql:
+            return [{"train_id": "VR 3510", "run_id": "r12011040", "route": "x", "next_station": "Warszawa Centralna",
+                     "predicted_delay_min": "8", "km_to_next_station": "20", "measured_at": "2026-12-01 10:44:00"}]
+        return super().query(sql)
+
+
+class FakePublisher:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, topic, key, row):
+        self.sent.append((topic, key, row))
+
+    def flush(self):
+        pass
+
+
+def _trip(leg2=None):
+    return {"booking_id": "VR-1001", "run_id": "r12011040", "leg1_train": "VR 3510", "transfer_station": None,
+            "leg2_train": leg2, "leg2_departure": None}
+
+
+def test_taxi_order_publishes_request_with_walk_time():
+    pub = FakePublisher()
+    r = TestClient(create_app(TaxiLightning(_trip()), pub)).post("/api/taxi/VR-1001")
+    assert r.status_code == 202
+    topic, key, row = pub.sent[0]
+    assert (topic, key) == ("taxi_requests", "VR-1001")
+    assert row["train_id"] == "VR 3510" and row["station"] == "Warszawa Centralna" and row["walk_min"] == 6
+
+
+def test_taxi_refused_when_trip_continues_on_untracked_train():
+    pub = FakePublisher()
+    r = TestClient(create_app(TaxiLightning(_trip(leg2="VR 1402")), pub)).post("/api/taxi/VR-1001")
+    assert r.status_code == 409 and pub.sent == []
+
+
+def test_trip_shows_latest_taxi_pickup():
+    pickups = [{"booking_id": "VR-1001", "run_id": "r12011040", "message": "old", "updated_at": "2026-12-01 10:43:00"},
+               {"booking_id": "VR-1001", "run_id": "r12011040", "message": "new", "updated_at": "2026-12-01 10:44:00"}]
+    body = TestClient(create_app(TaxiLightning(_trip(), pickups))).get("/api/trip/VR-1001").json()
+    assert body["taxi"]["message"] == "new" and body["taxi_eligible"] is True

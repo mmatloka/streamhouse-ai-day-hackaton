@@ -54,9 +54,12 @@ def main() -> None:
                 continue
             if r.status_code >= 400:
                 sys.exit(f"✗ {name}: {r.status_code} {r.text[:500]}")
+            # A continuous job (CREATE TABLE ... AS SELECT) is ready when RUNNING; DDL only when COMPLETED.
+            is_job = re.search(r"\bAS\s+(SELECT|WITH)\b", sql, re.IGNORECASE)
+            ready = {"COMPLETED", "FAILED", "STOPPED"} | ({"RUNNING"} if is_job else set())
             for _ in range(90):
                 st = requests.get(f"{base}/{name}", auth=auth, timeout=30).json()["status"]
-                if st["phase"] in ("RUNNING", "COMPLETED", "FAILED", "STOPPED"):
+                if st["phase"] in ready:
                     break
                 time.sleep(2)
             print(f"{'✓' if st['phase'] != 'FAILED' else '✗'} {name}: {st['phase']} {st.get('detail', '')[:400]}")

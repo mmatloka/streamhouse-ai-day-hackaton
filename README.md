@@ -22,6 +22,10 @@ A passenger changing trains should never act on stale information.
    the connecting train learn why it leaves late. Served per booking from **Lightning Tables** to the
    *My trip* page, and to any AI assistant over the Real-Time Context Engine (MCP).
 
+4. **Door to door.** A passenger whose journey ends on a tracked train can order a taxi from *My trip*.
+   The pickup is the train's live predicted arrival plus the walk to the taxi rank, and Flink moves it
+   automatically whenever the prediction changes.
+
 ## Architecture
 
 ```
@@ -33,6 +37,7 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
                                 │   connection_decisions AI_RUN_AGENT(connection_hold_agent) → HOLD/DEPART + messages
                                 │        │
                                 └──► passenger_updates   fan-out per booking: train status, connection, knock-on
+ My trip page ─ taxi_requests ──────► taxi_pickups        taxi_requests ⋈ train_eta: pickup = predicted arrival + walk
                                          │
                        Lightning Tables (passenger_updates, train_eta, connection_decisions)
                          ├─ My trip page (FastAPI, Lightning Query API)
@@ -49,7 +54,9 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
 | `sql/04-agent.sql` | `connection_hold_agent` (CREATE AGENT on hosted Claude) |
 | `sql/05-connection-decisions.sql` | `AI_RUN_AGENT` streaming agent → parsed decision + messages |
 | `sql/06-passenger-updates.sql` | Per-booking fan-out (train status, connection, departure change) |
-| `app/` | *My trip* page over the Lightning Query API |
+| `sql/00-model.sql` | `llm_textgen_model`: Claude hosted in Confluent |
+| `sql/07-taxi.sql` | `taxi_requests` and `taxi_pickups` (pickup follows the live arrival) |
+| `app/` | *My trip* page over the Lightning Query API; publishes taxi requests to Kafka |
 | `tools/` | Flink SQL runner, Lightning enabler, credential card loader |
 
 ## Setup
@@ -66,7 +73,9 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
    uv run deploy --lab agentic-pit-decisions
    ```
 
-   It writes a credential card to `tmp/agentic-pit-decisions-card.env`.
+   It writes a credential card to `tmp/agentic-pit-decisions-card.env`. It also creates three F1 demo
+   tables (`car_telemetry`, `race_standings`, `driver_race_history`) that this project doesn't use;
+   drop them in the SQL workspace if you want a clean Stream Lineage.
 
 2. **This repo**: copy that card in as `card.env` (gitignored) and install:
 
@@ -81,9 +90,9 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
 3. **Source tables, then data, then the pipeline:**
 
    ```bash
-   uv run python -m tools.run_sql sql/01-source-tables.sql
+   uv run python -m tools.run_sql sql/00-model.sql sql/01-source-tables.sql
    uv run python -m generator.produce --loop          # leave running (new terminal for the rest)
-   uv run python -m tools.run_sql sql/02-train-eta.sql sql/03-connection-risk.sql sql/04-agent.sql sql/05-connection-decisions.sql sql/06-passenger-updates.sql
+   uv run python -m tools.run_sql sql/02-train-eta.sql sql/03-connection-risk.sql sql/04-agent.sql sql/05-connection-decisions.sql sql/06-passenger-updates.sql sql/07-taxi.sql
    ```
 
 4. **Lightning Tables** on the outputs (needs your signed-in user):
@@ -94,10 +103,11 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
    ```
 
    Or in the Console: **Topics** → **+ Enable** in the Lightning Tables column for `passenger_updates`,
-   `train_eta`, and `connection_decisions`.
+   `train_eta`, `connection_decisions`, `passenger_trips`, and `taxi_pickups`.
 
 5. **My trip page**: `uv run python -m app.main` → <http://localhost:8002>. Demo bookings:
    `VR-1001` (changes VR 3510 → VR 1402 at Warszawa), `VR-1079` (on VR 1402, onward to Zakopane),
+   `VR-1039` (ends in Warszawa: order a taxi that follows the train's live arrival),
    `VR-1169` (on-time change at Poznań), `VR-1224` (VR 5730, slightly late).
 
 Optional — ask an AI assistant about live trips over MCP: in the quickstart checkout run

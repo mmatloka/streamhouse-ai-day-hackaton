@@ -39,6 +39,7 @@
     <div class="picks">
       <button data-b="VR-1001">VR-1001 · changes at Warszawa</button>
       <button data-b="VR-1079">VR-1079 · on VR 1402, onward Zakopane</button>
+      <button data-b="VR-1039">VR-1039 · ends in Warszawa (taxi)</button>
       <button data-b="VR-1169">VR-1169 · changes at Poznań</button>
       <button data-b="VR-1224">VR-1224 · VR 5730 to Katowice</button>
     </div>
@@ -74,9 +75,26 @@ async function loadTrip() {
   fetchedAt = Date.now();
   const order = ["TRAIN_STATUS", "CONNECTION", "DEPARTURE_CHANGE"].filter((k) => t.updates[k]);
   $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` +
-    order.map((k) => { const u = t.updates[k]; return `<div class="update"><h2>${TITLES[k]} · ${esc(u.train_id)}</h2>${badge(k, u)}<div class="msg">${esc(u.message)}</div></div>`; }).join("");
+    order.map((k) => { const u = t.updates[k]; return `<div class="update"><h2>${TITLES[k]} · ${esc(u.train_id)}</h2>${badge(k, u)}<div class="msg">${esc(u.message)}</div></div>`; }).join("") +
+    taxiCard(t);
   tick();
 }
+
+let taxiRequested = {};
+function taxiCard(t) {
+  if (t.taxi) return `<div class="update"><h2>Your taxi</h2><span class="badge ok">Booked · follows your train live</span><div class="msg">${esc(t.taxi.message)}</div></div>`;
+  if (taxiRequested[t.booking_id]) return `<div class="update"><h2>Your taxi</h2><span class="badge warn">Requested</span><div class="msg">Matching your pickup to the train's live arrival…</div></div>`;
+  if (!t.taxi_eligible) return "";
+  return `<div class="update"><h2>Your taxi</h2><div class="msg">Have a taxi waiting when you actually arrive, including the walk to the taxi rank.</div>
+    <p><button id="taxi">Order taxi for my real arrival time</button></p></div>`;
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.id !== "taxi") return;
+  e.target.disabled = true;
+  const r = await fetch(`/api/taxi/${encodeURIComponent(booking)}`, { method: "POST" });
+  if (r.ok) taxiRequested[booking] = true; else alert((await r.json().catch(() => ({}))).detail || "Taxi unavailable");
+  loadTrip();
+});
 
 async function loadNetwork() {
   const r = await fetch("/api/network");

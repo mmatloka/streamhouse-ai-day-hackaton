@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
@@ -60,7 +61,23 @@ def _current_run(etas: list[dict]) -> str | None:
     return max((r["run_id"] for r in etas), default=None)
 
 
-def create_app(lightning) -> FastAPI:
+WALK_TO_TAXI_MIN = {"Warszawa Centralna": 6, "Poznań Główny": 4, "Katowice": 3}
+
+
+def _newest(rows: list[dict], run_id: str | None, key: str = "updated_at") -> dict | None:
+    rows = [r for r in rows if run_id is None or r.get("run_id") == run_id]
+    return max(rows, key=lambda r: r.get(key) or "") if rows else None
+
+
+def _optional(fn):
+    """Taxi and trip lookups are extras: a table without Lightning yet must not break the trip view."""
+    try:
+        return fn()
+    except requests.RequestException:
+        return None
+
+
+def create_app(lightning, publisher=None) -> FastAPI:
     app = FastAPI(title="Vistula Rail — My trip")
 
     @app.exception_handler(requests.RequestException)
@@ -80,11 +97,47 @@ def create_app(lightning) -> FastAPI:
             "SELECT booking_id, passenger_name, run_id, train_id, kind, message, delay_min, decision, updated_at "
             f"FROM passenger_updates WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 50"
         )
-        updates = _newest_per_kind(rows, _current_run(lightning.query(ETA_QUERY)))
+        etas = lightning.query(ETA_QUERY)
+        run_id = _current_run(etas)
+        updates = _newest_per_kind(rows, run_id)
         if not updates:
             raise HTTPException(404, f"No live updates for {booking_id} yet")
         first = next(iter(updates.values()))
-        return {"booking_id": booking_id, "passenger_name": first["passenger_name"], "updates": updates}
+        taxi = _optional(lambda: _newest(lightning.query(
+            "SELECT booking_id, run_id, message, pickup_at, updated_at "
+            f"FROM taxi_pickups WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
+        ), run_id))
+        return {"booking_id": booking_id, "passenger_name": first["passenger_name"], "updates": updates,
+                "taxi": taxi, "taxi_eligible": _taxi_target(booking_id, run_id, etas) is not None}
+
+    def _taxi_target(booking_id: str, run_id: str | None, etas: list[dict]) -> dict | None:
+        """The tracked train the passenger's journey ends on, or None when the trip continues elsewhere."""
+        trip_row = _optional(lambda: _newest(lightning.query(
+            "SELECT booking_id, run_id, leg1_train, transfer_station, leg2_train "
+            f"FROM passenger_trips WHERE booking_id = '{booking_id}' LIMIT 20"
+        ), run_id, key="run_id"))
+        if not trip_row or trip_row.get("leg2_train") or not trip_row.get("leg1_train"):
+            return None
+        eta = next((e for e in etas if e["run_id"] == run_id and e["train_id"] == trip_row["leg1_train"]), None)
+        if not eta or eta["next_station"] not in WALK_TO_TAXI_MIN:
+            return None
+        return {"train_id": eta["train_id"], "station": eta["next_station"]}
+
+    @app.post("/api/taxi/{booking_id}", status_code=202)
+    def order_taxi(booking_id: str) -> dict:
+        if not BOOKING_ID.fullmatch(booking_id):
+            raise HTTPException(400, "Booking IDs look like VR-1001")
+        etas = lightning.query(ETA_QUERY)
+        run_id = _current_run(etas)
+        target = _taxi_target(booking_id, run_id, etas)
+        if target is None or publisher is None:
+            raise HTTPException(409, "Taxi booking is offered for the last train of your trip while it is on its way")
+        publisher.send("taxi_requests", booking_id, {
+            "booking_id": booking_id, **target, "walk_min": WALK_TO_TAXI_MIN[target["station"]],
+            "run_id": run_id, "requested_at": datetime.now(UTC),
+        })
+        publisher.flush()
+        return {"status": "requested", **target}
 
     @app.get("/api/network")
     def network() -> dict:
@@ -110,7 +163,9 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     card = load_card(sys.argv[1] if len(sys.argv) > 1 else None)
     print("My trip: http://localhost:8002")
-    uvicorn.run(create_app(Lightning(card)), host="127.0.0.1", port=8002, log_level="warning")
+    from generator.produce import Publisher
+
+    uvicorn.run(create_app(Lightning(card), Publisher(card)), host="127.0.0.1", port=8002, log_level="warning")
 
 
 if __name__ == "__main__":
