@@ -58,15 +58,19 @@ let fetchedAt = null;
 const TITLES = { TRAIN_STATUS: "Your train", CONNECTION: "Your connection", DEPARTURE_CHANGE: "Your departure" };
 function badge(kind, u) {
   if (kind === "TRAIN_STATUS") return u.delay_min >= 2 ? `<span class="badge warn">+${Math.round(u.delay_min)} min</span>` : `<span class="badge ok">On time</span>`;
-  if (kind === "CONNECTION") return u.decision === "HOLD" ? `<span class="badge ok">Your train waits for you</span>` : `<span class="badge bad">Take the next train</span>`;
+  if (kind === "CONNECTION") return u.decision === "HOLD" ? `<span class="badge ok">Your train waits for you</span>`
+    : u.decision === "DEPART" ? `<span class="badge bad">Take the next train</span>` : `<span class="badge warn">Connection at risk</span>`;
   return u.decision === "HOLD" ? `<span class="badge warn">Departs +${Math.round(u.delay_min || 0)} min</span>` : `<span class="badge ok">Departs on time</span>`;
 }
 
 async function loadTrip() {
   if (!booking) return;
-  const r = await fetch(`/api/trip/${encodeURIComponent(booking)}`);
-  if (!r.ok) { $("trip").innerHTML = `<p class="empty">${esc((await r.json()).detail)}</p>`; return; }
-  const t = await r.json();
+  const asked = booking;
+  const r = await fetch(`/api/trip/${encodeURIComponent(asked)}`);
+  const body = await r.json().catch(() => ({ detail: `Live data unavailable (HTTP ${r.status})` }));
+  if (asked !== booking) return; // the passenger switched bookings while this was loading
+  if (!r.ok) { $("trip").innerHTML = `<p class="empty">${esc(body.detail)}</p>`; return; }
+  const t = body;
   fetchedAt = Date.now();
   const order = ["TRAIN_STATUS", "CONNECTION", "DEPARTURE_CHANGE"].filter((k) => t.updates[k]);
   $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` +

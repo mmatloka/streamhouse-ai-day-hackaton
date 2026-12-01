@@ -59,3 +59,33 @@ def test_lightning_unavailable_is_503_with_hint():
     r = TestClient(create_app(BrokenLightning())).get("/api/trip/VR-1001")
     assert r.status_code == 503
     assert "Lightning" in r.json()["detail"]
+
+
+class RoutingLightning:
+    """Answers train_eta queries with the current run, passenger_updates queries with mixed runs."""
+
+    def __init__(self, current_run, rows):
+        self.current_run, self.rows = current_run, rows
+
+    def query(self, sql):
+        if "FROM train_eta" in sql:
+            return [{"train_id": "VR 3510", "run_id": self.current_run, "route": "x", "next_station": "y",
+                     "predicted_delay_min": "1", "km_to_next_station": "3", "measured_at": "2026-12-01 11:20:00"}]
+        if "FROM connection_decisions" in sql:
+            return [{"run_id": "r12011040", "decision": "HOLD", "measured_at": "2026-12-01 11:00:00"}]
+        return self.rows
+
+
+def test_previous_run_decision_hidden_when_new_run_started():
+    rows = [_row("DEPARTURE_CHANGE", "2026-12-01 11:00:00.000", "old run hold", decision="HOLD")]
+    client = TestClient(create_app(RoutingLightning("r12011120", rows)))
+    assert client.get("/api/trip/VR-1001").status_code == 404
+    assert client.get("/api/network").json()["latest_decision"] is None
+
+
+def test_scenario_run_id_has_seconds():
+    from datetime import UTC, datetime
+
+    from generator.scenario import Scenario
+
+    assert Scenario(start=datetime(2026, 12, 1, 12, 0, 5, tzinfo=UTC)).run_id == "r1201120005"

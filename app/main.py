@@ -39,14 +39,25 @@ class Lightning:
         return [dict(zip(names, row, strict=False)) for row in result.get("data") or []]
 
 
-def _newest_per_kind(rows: list[dict]) -> dict[str, dict]:
+def _newest_per_kind(rows: list[dict], run_id: str | None) -> dict[str, dict]:
     if not rows:
         return {}
-    latest_run = max(rows, key=lambda r: r["updated_at"])["run_id"]
+    run_id = run_id or max(rows, key=lambda r: r["updated_at"])["run_id"]
     newest: dict[str, dict] = {}
-    for row in sorted((r for r in rows if r["run_id"] == latest_run), key=lambda r: r["updated_at"]):
+    for row in sorted((r for r in rows if r["run_id"] == run_id), key=lambda r: r["updated_at"]):
         newest[row["kind"]] = row
     return newest
+
+
+ETA_QUERY = (
+    "SELECT train_id, run_id, route, next_station, predicted_delay_min, km_to_next_station, measured_at "
+    "FROM train_eta ORDER BY measured_at DESC LIMIT 30"
+)
+
+
+def _current_run(etas: list[dict]) -> str | None:
+    """The generator run the trains are reporting now; run_ids sort by start time."""
+    return max((r["run_id"] for r in etas), default=None)
 
 
 def create_app(lightning) -> FastAPI:
@@ -63,13 +74,13 @@ def create_app(lightning) -> FastAPI:
 
     @app.get("/api/trip/{booking_id}")
     def trip(booking_id: str) -> dict:
-        if not BOOKING_ID.match(booking_id):
+        if not BOOKING_ID.fullmatch(booking_id):
             raise HTTPException(400, "Booking IDs look like VR-1001")
         rows = lightning.query(
             "SELECT booking_id, passenger_name, run_id, train_id, kind, message, delay_min, decision, updated_at "
             f"FROM passenger_updates WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 50"
         )
-        updates = _newest_per_kind(rows)
+        updates = _newest_per_kind(rows, _current_run(lightning.query(ETA_QUERY)))
         if not updates:
             raise HTTPException(404, f"No live updates for {booking_id} yet")
         first = next(iter(updates.values()))
@@ -77,17 +88,19 @@ def create_app(lightning) -> FastAPI:
 
     @app.get("/api/network")
     def network() -> dict:
-        etas = lightning.query(
-            "SELECT train_id, run_id, route, next_station, predicted_delay_min, km_to_next_station, measured_at "
-            "FROM train_eta ORDER BY measured_at DESC LIMIT 30"
-        )
-        decisions = lightning.query(
-            "SELECT connection_id, run_id, station, feeder_train, connecting_train, decision, hold_minutes, "
-            "feeder_delay_min, reasoning, measured_at FROM connection_decisions ORDER BY measured_at DESC LIMIT 5"
-        )
+        etas = lightning.query(ETA_QUERY)
+        run_id = _current_run(etas)
+        decisions = [
+            d for d in lightning.query(
+                "SELECT connection_id, run_id, station, feeder_train, connecting_train, decision, hold_minutes, "
+                "feeder_delay_min, reasoning, measured_at FROM connection_decisions ORDER BY measured_at DESC LIMIT 5"
+            )
+            if d["run_id"] == run_id
+        ]
         trains: dict[str, dict] = {}
         for row in etas:
-            trains.setdefault(row["train_id"], row)
+            if row["run_id"] == run_id:
+                trains.setdefault(row["train_id"], row)
         return {"trains": list(trains.values()), "latest_decision": decisions[0] if decisions else None}
 
     return app

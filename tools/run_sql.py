@@ -47,7 +47,10 @@ def main() -> None:
                     time.sleep(2)
             r = requests.post(base, json=body, auth=auth, timeout=30)
             if r.status_code == 409:
-                print(f"= {name}: already exists")
+                phase = requests.get(f"{base}/{name}", auth=auth, timeout=30).json()["status"]["phase"]
+                if phase in ("FAILED", "STOPPED"):
+                    sys.exit(f"✗ {name}: an earlier run is {phase}; rerun with --replace")
+                print(f"= {name}: already exists ({phase})")
                 continue
             if r.status_code >= 400:
                 sys.exit(f"✗ {name}: {r.status_code} {r.text[:500]}")

@@ -71,6 +71,7 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
 2. **This repo**: copy that card in as `card.env` (gitignored) and install:
 
    ```bash
+   cd ..
    git clone https://github.com/mmatloka/streamhouse-ai-day-hackaton.git
    cd streamhouse-ai-day-hackaton
    cp ../quickstart-streamhouse/tmp/agentic-pit-decisions-card.env card.env   # Windows: copy ..\quickstart-streamhouse\tmp\agentic-pit-decisions-card.env card.env

@@ -63,7 +63,7 @@ class Scenario:
     _rng: random.Random = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self.run_id = self.run_id or self.start.strftime("r%m%d%H%M")
+        self.run_id = self.run_id or self.start.strftime("r%m%d%H%M%S")
         self._rng = random.Random(self.seed)
         self._passengers = self._build_passengers()
 
