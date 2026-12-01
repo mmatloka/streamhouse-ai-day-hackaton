@@ -56,3 +56,13 @@ def test_journeys_cover_every_booking_with_final_arrival():
     transfer = journeys["VR-1001"]
     assert transfer["role"] == "TRANSFER" and transfer["transfer_buffer_min"] == 2
     assert transfer["scheduled_final_arrival"] > T0 + timedelta(hours=2)
+
+
+def test_breakdown_train_misses_its_connection():
+    s = Scenario(start=T0, seed=7)
+    late = _pos(s, "VR 6305", 5)
+    assert late["speed_kph"] < 70 and _predicted_delay_min(late) >= 20
+    conn = next(c for c in s.connections() if c["feeder_train"] == "VR 6305")
+    assert conn["connecting_train"] == "VR 1680" and "IC 3520" in conn["next_alternative_train"]
+    journeys = {j["booking_id"]: j for j in s.journeys()}
+    assert journeys["VR-1244"]["role"] == "TRANSFER" and journeys["VR-1244"]["final_destination"] == "Lublin Główny"

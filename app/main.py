@@ -72,6 +72,39 @@ HOMES = {
 }
 
 
+# Synthetic timetable: where each train runs (origin, terminus)
+TRAIN_ROUTES = {
+    "VR 3510": ("Gdańsk Główny", "Warszawa Centralna"), "VR 1402": ("Warszawa Centralna", "Kraków Główny"),
+    "VR 6120": ("Kraków Główny", "Zakopane"), "VR 2210": ("Szczecin Główny", "Poznań Główny"),
+    "VR 4417": ("Poznań Główny", "Wrocław Główny"), "VR 5730": ("Wrocław Główny", "Katowice"),
+    "VR 6305": ("Olsztyn Główny", "Warszawa Centralna"), "VR 1680": ("Warszawa Centralna", "Lublin Główny"),
+    "VR 2840": ("Kraków Płaszów", "Katowice"),
+}
+
+# Demo passengers, one per kind of journey in the scenario
+PASSENGERS = [
+    {"booking_id": "VR-1001", "story": "Gdańsk → Kraków, changes at Warszawa: VR 3510 is late, does VR 1402 wait?"},
+    {"booking_id": "VR-1079", "story": "Warszawa → Zakopane, changes at Kraków: knock-on of VR 1402 waiting"},
+    {"booking_id": "VR-1244", "story": "Olsztyn → Lublin, changes at Warszawa: VR 6305 breaks down, connection missed"},
+    {"booking_id": "VR-1296", "story": "Warszawa → Lublin on VR 1680: does my train wait for the broken-down one?"},
+    {"booking_id": "VR-1039", "story": "Gdańsk → Warszawa, then a taxi home: surge-aware taxi agent"},
+    {"booking_id": "VR-1169", "story": "Szczecin → Wrocław, changes at Poznań: everything on time"},
+    {"booking_id": "VR-1356", "story": "Kraków Płaszów → Katowice, then a taxi home"},
+]
+
+
+def _itinerary(trip_row: dict | None) -> dict | None:
+    if not trip_row or trip_row.get("leg1_train") not in TRAIN_ROUTES:
+        return None
+    leg1 = trip_row["leg1_train"]
+    origin, terminus = TRAIN_ROUTES[leg1]
+    legs = [{"train": leg1, "from": origin, "to": trip_row.get("transfer_station") or terminus}]
+    leg2 = trip_row.get("leg2_train")
+    if leg2 in TRAIN_ROUTES:
+        legs.append({"train": leg2, "from": trip_row["transfer_station"], "to": TRAIN_ROUTES[leg2][1]})
+    return {"from": legs[0]["from"], "to": legs[-1]["to"], "legs": legs}
+
+
 def _home(booking_id: str, station: str) -> tuple[str, int]:
     homes = HOMES[station]
     return homes[int(booking_id[3:]) % len(homes)]
@@ -130,19 +163,23 @@ def create_app(lightning, publisher=None) -> FastAPI:
             f"requested_at FROM taxi_decisions WHERE booking_id = '{booking_id}' ORDER BY requested_at DESC LIMIT 10"
         ), run_id, key="requested_at"))
         taxi = {"pickup": pickup, "decision": decision} if pickup or decision else None
+        trip_row = _trip_row(booking_id, run_id)
         journey = _optional(lambda: _newest(lightning.query(
             "SELECT booking_id, run_id, route_summary, headline, waits, final_delay_min, updated_at "
             f"FROM journey_forecast WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
         ), run_id))
         return {"booking_id": booking_id, "passenger_name": first["passenger_name"], "updates": updates,
-                "journey": journey, "taxi": taxi, "taxi_eligible": _taxi_target(booking_id, run_id, etas) is not None}
+                "itinerary": _itinerary(trip_row), "journey": journey, "taxi": taxi,
+                "taxi_eligible": _taxi_target(trip_row, run_id, etas) is not None}
 
-    def _taxi_target(booking_id: str, run_id: str | None, etas: list[dict]) -> dict | None:
-        """The tracked train the passenger's journey ends on, or None when the trip continues elsewhere."""
-        trip_row = _optional(lambda: _newest(lightning.query(
+    def _trip_row(booking_id: str, run_id: str | None) -> dict | None:
+        return _optional(lambda: _newest(lightning.query(
             "SELECT booking_id, run_id, leg1_train, transfer_station, leg2_train "
             f"FROM passenger_trips WHERE booking_id = '{booking_id}' LIMIT 20"
         ), run_id, key="run_id"))
+
+    def _taxi_target(trip_row: dict | None, run_id: str | None, etas: list[dict]) -> dict | None:
+        """The tracked train the passenger's journey ends on, or None when the trip continues elsewhere."""
         if not trip_row or trip_row.get("leg2_train") or not trip_row.get("leg1_train"):
             return None
         eta = next((e for e in etas if e["run_id"] == run_id and e["train_id"] == trip_row["leg1_train"]), None)
@@ -157,7 +194,7 @@ def create_app(lightning, publisher=None) -> FastAPI:
             raise HTTPException(400, "Booking IDs look like VR-1001")
         etas = lightning.query(ETA_QUERY)
         run_id = _current_run(etas)
-        target = _taxi_target(booking_id, run_id, etas)
+        target = _taxi_target(_trip_row(booking_id, run_id), run_id, etas)
         if target is None or publisher is None:
             raise HTTPException(409, "Taxi booking is offered for the last train of your trip while it is on its way")
         home_area, drive_min = _home(booking_id, target["station"])
@@ -169,6 +206,10 @@ def create_app(lightning, publisher=None) -> FastAPI:
         })
         publisher.flush()
         return {"status": "requested", "train_id": target["train_id"], "station": target["station"], "home_area": home_area}
+
+    @app.get("/api/passengers")
+    def passengers() -> list[dict]:
+        return PASSENGERS
 
     @app.get("/api/network")
     def network() -> dict:

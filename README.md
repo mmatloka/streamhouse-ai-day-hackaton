@@ -54,7 +54,7 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
 
 | File | What |
 |---|---|
-| `generator/scenario.py` | Seeded scenario: VR 3510 hits a speed restriction → ~8 min late → VR 1402 connection at Warszawa Centralna at risk; VR 1402 carries 18 passengers with a 12-min onward change at Kraków; VR 2210 → VR 4417 at Poznań runs on time; VR 5730 runs slightly late |
+| `generator/scenario.py` | Seeded scenario, 9 trains, 380 passengers: VR 3510 hits a speed restriction (~8 min late) → the agent holds VR 1402 at Warszawa; VR 1402 carries passengers with a 12-min onward change at Kraków; VR 6305 has a technical failure (~27 min late) → VR 1680 to Lublin can't wait, transfer passengers are routed via the fastest alternative; VR 2210 → VR 4417 at Poznań runs on time; VR 5730 and VR 2840 arrive at Katowice together |
 | `generator/produce.py` | Publishes the scenario (Avro via Schema Registry), `--loop` for back-to-back runs |
 | `sql/01-source-tables.sql` | `train_positions`, `connections`, `passenger_trips` |
 | `sql/02-train-eta.sql` | Position-based predicted arrival per train |
@@ -114,7 +114,10 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
    Or in the Console: **Topics** → **+ Enable** in the Lightning Tables column for `passenger_updates`,
    `train_eta`, `connection_decisions`, `passenger_trips`, `taxi_decisions`, `taxi_pickups`, and `journey_forecast`.
 
-5. **My trip page**: `uv run python -m app.main` → <http://localhost:8002>. Demo bookings:
+5. **Journey Tracker page**: `uv run python -m app.main` → <http://localhost:8002>. It tracks the
+   door-to-door journey of any of the 380 synthetic passengers; the page lists one per kind of journey, e.g.
+   `VR-1244` (Olsztyn → Lublin: VR 6305 breaks down, the agent lets VR 1680 go and routes the passenger via
+   the fastest alternative, IC 3520 via Dęblin, with the new arrival time). Also:
    `VR-1001` (changes VR 3510 → VR 1402 at Warszawa), `VR-1079` (on VR 1402, onward to Zakopane),
    `VR-1039` (ends in Warszawa: order a taxi that follows the train's live arrival),
    `VR-1169` (on-time change at Poznań), `VR-1224` (VR 5730, slightly late).

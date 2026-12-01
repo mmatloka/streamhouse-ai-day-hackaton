@@ -173,3 +173,17 @@ def test_current_run_is_newest_measurement_not_largest_id():
     etas = [{"run_id": "r12011040", "measured_at": "2026-12-01 11:00:00"},
             {"run_id": "r1201110113", "measured_at": "2026-12-01 11:03:00"}]
     assert _current_run(etas) == "r1201110113"
+
+
+def test_trip_itinerary_lists_origin_destination_and_change():
+    trip = {**_trip(leg2="VR 1402"), "transfer_station": "Warszawa Centralna"}
+    body = TestClient(create_app(TaxiLightning(trip))).get("/api/trip/VR-1001").json()
+    it = body["itinerary"]
+    assert it["from"] == "Gdańsk Główny" and it["to"] == "Kraków Główny"
+    assert [(leg["train"], leg["from"], leg["to"]) for leg in it["legs"]] == [
+        ("VR 3510", "Gdańsk Główny", "Warszawa Centralna"), ("VR 1402", "Warszawa Centralna", "Kraków Główny")]
+
+
+def test_passenger_list_is_served():
+    people = TestClient(create_app(FakeLightning([]))).get("/api/passengers").json()
+    assert any(p["booking_id"] == "VR-1244" for p in people)

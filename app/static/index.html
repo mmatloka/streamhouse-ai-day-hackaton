@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vistula Rail — My trip</title>
+<title>Vistula Rail — Journey Tracker</title>
 <style>
   :root { --bg:#f4f5f7; --card:#fff; --ink:#15171c; --muted:#646b78; --line:#e3e6eb;
           --ok:#127a3e; --ok-bg:#e3f5ea; --warn:#9a5b00; --warn-bg:#fff1d6; --bad:#b42318; --bad-bg:#fde7e4; --accent:#1d4ed8; }
@@ -12,7 +12,14 @@
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { padding:18px 16px 8px; max-width:980px; margin:0 auto; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
-  header h1 { font-size:20px; margin:0; } header span { color:var(--muted); font-size:13px; }
+  header h1 { font-size:22px; margin:0; } .sub { color:var(--muted); font-size:13px; margin:6px 0 0; max-width:820px; }
+  .people { display:grid; gap:6px; margin:4px 0 14px; } .people button { text-align:left; background:var(--bg); color:var(--ink);
+    border:1px solid var(--line); font-weight:500; padding:8px 10px; font-size:13px; } .people button.on { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .people b { color:var(--accent); margin-right:6px; }
+  .route { font-size:18px; font-weight:650; margin:6px 0 8px; }
+  .legs { list-style:none; padding:0; margin:0 0 4px; } .legs li { padding:4px 0 4px 18px; position:relative; font-size:14px; }
+  .legs li::before { content:""; position:absolute; left:4px; top:11px; width:7px; height:7px; border-radius:50%; background:var(--accent); }
+  .legs li.change { color:var(--muted); font-size:13px; } .legs li.change::before { background:var(--muted); }
   main { max-width:980px; margin:0 auto; padding:8px 16px 32px; display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap:16px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
@@ -34,18 +41,16 @@
 </style>
 </head>
 <body>
-<header><h1>Vistula Rail · My trip</h1><span>Live from Confluent Lightning Tables · decisions by a streaming agent</span></header>
+<header><div><h1>Vistula Rail · Journey Tracker</h1>
+  <p class="sub">Follow the door-to-door journey of any passenger in a live demo network: 380 synthetic passengers on 9 trains.
+  Pick a passenger to see their journey as they would on their phone. Predictions come from each train's live position;
+  waiting and taxi decisions are made by streaming agents on Confluent; everything is read live from Lightning Tables.</p></div></header>
 <main>
   <section class="card">
-    <form id="f"><input id="b" placeholder="Booking ID, e.g. VR-1001" autocomplete="off"><button>Track</button></form>
-    <div class="picks">
-      <button data-b="VR-1001">VR-1001 · changes at Warszawa</button>
-      <button data-b="VR-1079">VR-1079 · on VR 1402, onward Zakopane</button>
-      <button data-b="VR-1039">VR-1039 · ends in Warszawa (taxi)</button>
-      <button data-b="VR-1169">VR-1169 · changes at Poznań</button>
-      <button data-b="VR-1224">VR-1224 · VR 5730 to Katowice</button>
-    </div>
-    <div id="trip"><p class="empty">Enter a booking to see your live trip.</p></div>
+    <form id="f"><input id="b" placeholder="Any booking ID, VR-1001 … VR-1380" autocomplete="off"><button>Track</button></form>
+    <h2 style="margin-top:14px">Passengers in the demo network</h2>
+    <div class="people" id="people"></div>
+    <div id="trip"><p class="empty">Pick a passenger above to follow their journey.</p></div>
   </section>
   <section class="card">
     <h2>Network right now</h2>
@@ -77,11 +82,15 @@ async function loadTrip() {
   fetchedAt = Date.now();
   const order = ["TRAIN_STATUS", "CONNECTION", "DEPARTURE_CHANGE"].filter((k) => t.updates[k]);
   const j = t.journey;
-  const journey = j ? `<div class="update journey"><h2>Your whole journey</h2>
+  const journey = j ? `<div class="update journey"><h2>Status · arrival at destination</h2>
     <div class="headline">${esc(j.headline)}</div>
     <div class="small">${esc(j.route_summary)}</div>
     <div class="msg">${Number(j.final_delay_min) >= 1 ? `<span class="badge warn">+${esc(j.final_delay_min)} min at destination</span>` : `<span class="badge ok">On time at destination</span>`} ${esc(j.waits)}</div></div>` : "";
-  $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` + journey +
+  const it = t.itinerary;
+  const itin = it ? `<div class="update"><h2>Journey</h2><div class="route">${esc(it.from)} → ${esc(it.to)}</div><ul class="legs">` +
+    it.legs.map((l, i) => (i ? `<li class="change">Change at ${esc(l.from)}</li>` : "") + `<li><b>${esc(l.train)}</b> ${esc(l.from)} → ${esc(l.to)}</li>`).join("") +
+    `</ul></div>` : "";
+  $("trip").innerHTML = `<div class="who">${esc(t.passenger_name)} · ${esc(t.booking_id)}</div><div class="fresh" id="fresh"></div>` + itin + journey +
     order.map((k) => { const u = t.updates[k]; return `<div class="update"><h2>${TITLES[k]} · ${esc(u.train_id)}</h2>${badge(k, u)}<div class="msg">${esc(u.message)}</div></div>`; }).join("") +
     taxiCard(t);
   tick();
@@ -126,8 +135,15 @@ async function loadNetwork() {
 
 function tick() { if (fetchedAt && $("fresh")) $("fresh").textContent = `Updated ${Math.round((Date.now() - fetchedAt) / 1000)} s ago · refreshes every 5 s`; }
 
-$("f").onsubmit = (e) => { e.preventDefault(); booking = $("b").value.trim().toUpperCase(); history.replaceState(null, "", `?b=${booking}`); loadTrip(); };
-document.querySelectorAll(".picks button").forEach((b) => b.onclick = () => { $("b").value = b.dataset.b; $("f").requestSubmit(); });
+async function loadPeople() {
+  const people = await (await fetch("/api/passengers")).json();
+  $("people").innerHTML = people.map((p) => `<button data-b="${esc(p.booking_id)}"><b>${esc(p.booking_id)}</b>${esc(p.story)}</button>`).join("");
+  markActive();
+}
+function markActive() { document.querySelectorAll(".people button").forEach((b) => b.classList.toggle("on", b.dataset.b === booking)); }
+document.addEventListener("click", (e) => { const b = e.target.closest(".people button"); if (b) { $("b").value = b.dataset.b; $("f").requestSubmit(); } });
+loadPeople();
+$("f").onsubmit = (e) => { e.preventDefault(); booking = $("b").value.trim().toUpperCase(); history.replaceState(null, "", `?b=${booking}`); markActive(); $("trip").innerHTML = `<p class="empty">Loading ${esc(booking)}…</p>`; loadTrip(); };
 if (booking) $("b").value = booking;
 loadTrip(); loadNetwork();
 setInterval(() => { loadTrip(); loadNetwork(); }, 5000);
