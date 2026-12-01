@@ -51,7 +51,7 @@ def _newest_per_kind(rows: list[dict], run_id: str | None) -> dict[str, dict]:
 
 
 ETA_QUERY = (
-    "SELECT train_id, run_id, route, next_station, predicted_delay_min, km_to_next_station, measured_at "
+    "SELECT train_id, run_id, route, next_station, predicted_delay_min, km_to_next_station, predicted_arrival, measured_at "
     "FROM train_eta ORDER BY measured_at DESC LIMIT 30"
 )
 
@@ -64,6 +64,22 @@ def _current_run(etas: list[dict]) -> str | None:
 
 
 WALK_TO_TAXI_MIN = {"Warszawa Centralna": 6, "Poznań Główny": 4, "Katowice": 3}
+# Synthetic home districts per station: (district, drive minutes)
+HOMES = {
+    "Warszawa Centralna": [("Mokotów", 18), ("Żoliborz", 14), ("Wilanów", 27), ("Praga-Południe", 16)],
+    "Poznań Główny": [("Jeżyce", 11), ("Wilda", 9), ("Rataje", 15)],
+    "Katowice": [("Ligota", 13), ("Brynów", 10), ("Bogucice", 8)],
+}
+
+
+def _home(booking_id: str, station: str) -> tuple[str, int]:
+    homes = HOMES[station]
+    return homes[int(booking_id[3:]) % len(homes)]
+
+
+def _utc(value: str) -> datetime:
+    """Lightning returns TIMESTAMP(3) as 'YYYY-MM-DD HH:MM:SS[.fff]' in UTC."""
+    return datetime.fromisoformat(str(value).replace(" ", "T")).replace(tzinfo=UTC)
 
 
 def _newest(rows: list[dict], run_id: str | None, key: str = "updated_at") -> dict | None:
@@ -105,10 +121,15 @@ def create_app(lightning, publisher=None) -> FastAPI:
         if not updates:
             raise HTTPException(404, f"No live updates for {booking_id} yet")
         first = next(iter(updates.values()))
-        taxi = _optional(lambda: _newest(lightning.query(
-            "SELECT booking_id, run_id, message, pickup_at, updated_at "
+        pickup = _optional(lambda: _newest(lightning.query(
+            "SELECT booking_id, run_id, message, pickup_at, home_eta, delay_min, updated_at "
             f"FROM taxi_pickups WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
         ), run_id))
+        decision = _optional(lambda: _newest(lightning.query(
+            "SELECT booking_id, run_id, decision, book_at, driver_waits_min, fare_pln, home_area, message, reasoning, "
+            f"requested_at FROM taxi_decisions WHERE booking_id = '{booking_id}' ORDER BY requested_at DESC LIMIT 10"
+        ), run_id, key="requested_at"))
+        taxi = {"pickup": pickup, "decision": decision} if pickup or decision else None
         journey = _optional(lambda: _newest(lightning.query(
             "SELECT booking_id, run_id, route_summary, headline, waits, final_delay_min, updated_at "
             f"FROM journey_forecast WHERE booking_id = '{booking_id}' ORDER BY updated_at DESC LIMIT 20"
@@ -127,7 +148,8 @@ def create_app(lightning, publisher=None) -> FastAPI:
         eta = next((e for e in etas if e["run_id"] == run_id and e["train_id"] == trip_row["leg1_train"]), None)
         if not eta or eta["next_station"] not in WALK_TO_TAXI_MIN:
             return None
-        return {"train_id": eta["train_id"], "station": eta["next_station"]}
+        return {"train_id": eta["train_id"], "station": eta["next_station"],
+                "predicted_arrival": eta.get("predicted_arrival"), "delay_min": eta.get("predicted_delay_min")}
 
     @app.post("/api/taxi/{booking_id}", status_code=202)
     def order_taxi(booking_id: str) -> dict:
@@ -138,12 +160,15 @@ def create_app(lightning, publisher=None) -> FastAPI:
         target = _taxi_target(booking_id, run_id, etas)
         if target is None or publisher is None:
             raise HTTPException(409, "Taxi booking is offered for the last train of your trip while it is on its way")
+        home_area, drive_min = _home(booking_id, target["station"])
         publisher.send("taxi_requests", booking_id, {
-            "booking_id": booking_id, **target, "walk_min": WALK_TO_TAXI_MIN[target["station"]],
+            "booking_id": booking_id, "train_id": target["train_id"], "station": target["station"],
+            "walk_min": WALK_TO_TAXI_MIN[target["station"]], "home_area": home_area, "drive_min": drive_min,
+            "predicted_arrival": _utc(target["predicted_arrival"]), "delay_min": float(target["delay_min"] or 0),
             "run_id": run_id, "requested_at": datetime.now(UTC),
         })
         publisher.flush()
-        return {"status": "requested", **target}
+        return {"status": "requested", "train_id": target["train_id"], "station": target["station"], "home_area": home_area}
 
     @app.get("/api/network")
     def network() -> dict:

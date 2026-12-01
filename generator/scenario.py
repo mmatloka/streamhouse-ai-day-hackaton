@@ -168,6 +168,23 @@ class Scenario:
                 n += 1
         return passengers
 
+    def station_arrivals(self) -> list[dict]:
+        """Taxi-market context per arriving train: who gets off, and who else lands at the station at the same time."""
+        alighting = {"VR 3510": 78, "VR 2210": 55, "VR 5730": 20}
+        other = {"VR 3510": ("EC 41 from Berlin", 380), "VR 2210": ("none", 0), "VR 5730": ("none", 0)}
+        return [
+            {
+                "train_id": t.train_id,
+                "station": t.next_station,
+                "alighting_passengers": alighting[t.train_id],
+                "other_train": other[t.train_id][0],
+                "other_train_passengers": other[t.train_id][1],
+                "scheduled_arrival": self._arrival(t.train_id),
+                "run_id": self.run_id,
+            }
+            for t in TRAINS
+        ]
+
     def journeys(self) -> list[dict]:
         """Each booking's whole route, final destination and timetabled final arrival."""
         return list(self._journeys)

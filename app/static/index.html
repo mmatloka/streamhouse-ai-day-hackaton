@@ -89,8 +89,17 @@ async function loadTrip() {
 
 let taxiRequested = {};
 function taxiCard(t) {
-  if (t.taxi) return `<div class="update"><h2>Your taxi</h2><span class="badge ok">Booked · follows your train live</span><div class="msg">${esc(t.taxi.message)}</div></div>`;
-  if (taxiRequested[t.booking_id]) return `<div class="update"><h2>Your taxi</h2><span class="badge warn">Requested</span><div class="msg">Matching your pickup to the train's live arrival…</div></div>`;
+  if (t.taxi) {
+    const d = t.taxi.decision, p = t.taxi.pickup;
+    const status = !d ? `<span class="badge warn">Taxi agent is checking surge…</span>`
+      : d.decision === "BOOK NOW" ? `<span class="badge ok">Booked · price locked</span>`
+      : `<span class="badge warn">Will book at ${esc(d.book_at)}</span>`;
+    const terms = d ? `<div class="small">Driver waits up to ${esc(d.driver_waits_min)} min free · ~${esc(d.fare_pln)} PLN · home: ${esc(d.home_area)}</div>` : "";
+    const live = p ? `<div class="msg"><b>${esc(p.message)}</b></div><div class="small">Pickup and home time follow your train's live position.</div>` : "";
+    return `<div class="update"><h2>Your taxi</h2>${status}${d ? `<div class="msg">${esc(d.message)}</div>` : ""}${terms}${live}
+      ${d ? `<div class="why">Why: ${esc(d.reasoning)}</div>` : ""}</div>`;
+  }
+  if (taxiRequested[t.booking_id]) return `<div class="update"><h2>Your taxi</h2><span class="badge warn">Requested</span><div class="msg">The taxi agent is checking surge and your train's live arrival…</div></div>`;
   if (!t.taxi_eligible) return "";
   return `<div class="update"><h2>Your taxi</h2><div class="msg">Have a taxi waiting when you actually arrive, including the walk to the taxi rank.</div>
     <p><button id="taxi">Order taxi for my real arrival time</button></p></div>`;

@@ -101,9 +101,13 @@ class TaxiLightning(RoutingLightning):
             return [self.trip]
         if "FROM taxi_pickups" in sql:
             return self.pickups
+        if "FROM taxi_decisions" in sql:
+            return [{"booking_id": "VR-1001", "run_id": "r12011040", "decision": "BOOK NOW", "message": "locked",
+                     "driver_waits_min": "5", "fare_pln": "70", "requested_at": "2026-12-01 10:44:00"}] if self.pickups else []
         if "FROM train_eta" in sql:
             return [{"train_id": "VR 3510", "run_id": "r12011040", "route": "x", "next_station": "Warszawa Centralna",
-                     "predicted_delay_min": "8", "km_to_next_station": "20", "measured_at": "2026-12-01 10:44:00"}]
+                     "predicted_delay_min": "8", "km_to_next_station": "20", "measured_at": "2026-12-01 10:44:00",
+                     "predicted_arrival": "2026-12-01 11:03:00"}]
         return super().query(sql)
 
 
@@ -130,6 +134,8 @@ def test_taxi_order_publishes_request_with_walk_time():
     topic, key, row = pub.sent[0]
     assert (topic, key) == ("taxi_requests", "VR-1001")
     assert row["train_id"] == "VR 3510" and row["station"] == "Warszawa Centralna" and row["walk_min"] == 6
+    assert row["home_area"] and row["drive_min"] > 0 and row["delay_min"] == 8.0
+    assert row["predicted_arrival"].isoformat().startswith("2026-12-01T11:03:00")
 
 
 def test_taxi_refused_when_trip_continues_on_untracked_train():
@@ -142,7 +148,8 @@ def test_trip_shows_latest_taxi_pickup():
     pickups = [{"booking_id": "VR-1001", "run_id": "r12011040", "message": "old", "updated_at": "2026-12-01 10:43:00"},
                {"booking_id": "VR-1001", "run_id": "r12011040", "message": "new", "updated_at": "2026-12-01 10:44:00"}]
     body = TestClient(create_app(TaxiLightning(_trip(), pickups))).get("/api/trip/VR-1001").json()
-    assert body["taxi"]["message"] == "new" and body["taxi_eligible"] is True
+    assert body["taxi"]["pickup"]["message"] == "new" and body["taxi_eligible"] is True
+    assert body["taxi"]["decision"]["decision"] == "BOOK NOW"
 
 
 def test_trip_includes_latest_journey_forecast():

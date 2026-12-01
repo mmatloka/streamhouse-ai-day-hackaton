@@ -26,9 +26,11 @@ A passenger changing trains should never act on stale information.
    agent's decisions down each booking's route: predicted arrival at the *final* destination, and every
    wait on the way ("VR 1402 waits 7 min at Warszawa; VR 6120 does not need to wait, you keep 5 min to
    change at Kraków").
-5. **Door to door.** A passenger whose journey ends on a tracked train can order a taxi from *My trip*.
-   The pickup is the train's live predicted arrival plus the walk to the taxi rank, and Flink moves it
-   automatically whenever the prediction changes.
+5. **Door to door, surge-aware.** A passenger whose journey ends on a tracked train can order a taxi from
+   *My trip*. A second streaming agent (`taxi_agent`) decides **when** to book: a full train plus another
+   train arriving at the same time means surge pricing, so it books early to lock the normal price, and sets
+   how long the driver waits for free if the train slips. The pickup and the ETA home then follow the
+   train's live predicted arrival plus the walk to the rank, updated by Flink every minute.
 
 ## Architecture
 
@@ -42,7 +44,8 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
                                 │        │
                                 └──► passenger_updates   fan-out per booking: train status, connection, knock-on
  journeys (booking system) ─────────► journey_forecast    journeys ⋈ train_eta / connection_decisions → final arrival
- My trip page ─ taxi_requests ──────► taxi_pickups        taxi_requests ⋈ train_eta: pickup = predicted arrival + walk
+ My trip page ─ taxi_requests ─┬────► taxi_decisions      AI_RUN_AGENT(taxi_agent) ⋈ station_arrivals: surge-aware booking
+ station_arrivals ──────────────┘ └──► taxi_pickups        taxi_requests ⋈ train_eta: pickup + ETA home follow the train
                                          │
                        Lightning Tables (passenger_updates, train_eta, connection_decisions)
                          ├─ My trip page (FastAPI, Lightning Query API)
@@ -61,7 +64,7 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
 | `sql/06-passenger-updates.sql` | Per-booking fan-out (train status, connection, departure change) |
 | `sql/00-model.sql` | `llm_textgen_model`: Claude hosted in Confluent |
 | `sql/08-journey-forecast.sql` | `journeys` and `journey_forecast`: final arrival and waits per booking |
-| `sql/07-taxi.sql` | `taxi_requests` and `taxi_pickups` (pickup follows the live arrival) |
+| `sql/07-taxi.sql` | `station_arrivals`, `taxi_requests`, `taxi_agent`, `taxi_decisions`, `taxi_pickups` |
 | `app/` | *My trip* page over the Lightning Query API; publishes taxi requests to Kafka |
 | `tools/` | Flink SQL runner, Lightning enabler, credential card loader |
 
@@ -109,7 +112,7 @@ Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com
    ```
 
    Or in the Console: **Topics** → **+ Enable** in the Lightning Tables column for `passenger_updates`,
-   `train_eta`, `connection_decisions`, `passenger_trips`, `taxi_pickups`, and `journey_forecast`.
+   `train_eta`, `connection_decisions`, `passenger_trips`, `taxi_decisions`, `taxi_pickups`, and `journey_forecast`.
 
 5. **My trip page**: `uv run python -m app.main` → <http://localhost:8002>. Demo bookings:
    `VR-1001` (changes VR 3510 → VR 1402 at Warszawa), `VR-1079` (on VR 1402, onward to Zakopane),
