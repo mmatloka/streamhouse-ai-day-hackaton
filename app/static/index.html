@@ -90,7 +90,7 @@
     <section class="card"><h2>Trains right now</h2><div id="board"><p class="empty">Loading…</p></div></section>
   </div>
 
-  <h2 style="margin-top:24px">Agent decisions · live</h2>
+  <h2 style="margin-top:24px">Scenarios &amp; agent decisions · live</h2>
   <div class="feed" id="feed"><p class="empty">Waiting for the first decision…</p></div>
 </div>
 
@@ -198,18 +198,39 @@ function renderBoard(trains) {
       <td>${d >= 2 ? `<span class="chip ${d >= 15 ? "bad" : "warn"}">+${Math.round(d)} min</span>` : `<span class="chip ok">on time</span>`}</td></tr>`; }).join("")}</table>`
     : `<p class="empty">No trains reporting yet.</p>`;
 }
+// The scenarios in the demo network, keyed by connection (the run suffix is stripped).
+const SCENARIOS = {
+  "WAW-3510-1402": { title: "Speed restriction · VR 3510 from Gdańsk ~8 min late", q: "Should VR 1402 to Kraków wait at Warszawa Centralna?", see: "VR-1001" },
+  "WAW-6305-1680": { title: "Breakdown · VR 6305 from Olsztyn ~27 min late", q: "Can VR 1680 to Lublin wait, or are transfer passengers rerouted?", see: "VR-1244" },
+  "POZ-2210-4417": { title: "On time · VR 2210 from Szczecin", q: "Change to VR 4417 at Poznań is safe, no decision needed", see: "VR-1169" },
+};
+const scenarioOf = (id) => SCENARIOS[String(id).split("-").slice(0, 3).join("-")];
+
 function renderFeed(n) {
-  const events = [
-    ...(n.decisions || []).map((d) => ({ at: d.measured_at, ico: d.decision === "HOLD" ? "⏸" : "➜",
-      head: `Connection agent: ${d.decision === "HOLD" ? `${d.connecting_train} waits ${d.hold_minutes} min` : `${d.connecting_train} departs on time`} for ${d.feeder_train} at ${d.station}`,
-      chip: d.decision === "HOLD" ? ["ok", "HOLD"] : ["bad", "DEPART"], why: d.reasoning })),
-    ...(n.taxi_decisions || []).map((d) => ({ at: d.requested_at, ico: "🚕",
-      head: `Taxi agent: ${d.decision === "BOOK NOW" ? "booked now" : "will book later"} for ${d.booking_id} at ${d.station} · ~${d.fare_pln} PLN, driver waits ${d.driver_waits_min} min`,
-      chip: ["ok", d.decision], why: d.reasoning })),
-  ].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 8);
-  $("feed").innerHTML = events.length ? events.map((e) => `<div class="ev"><span class="ico">${e.ico}</span><div>
-    <div class="head">${esc(e.head)} ${chip(e.chip)} <span class="small">${hhmm(e.at)}</span></div><div class="why">${esc(e.why)}</div></div></div>`).join("")
-    : `<p class="empty">No decisions in this run yet: the agents act when a predicted delay puts a connection at risk.</p>`;
+  // One card per connection: scenario, latest decision, how the decision evolved this run.
+  const byConn = {};
+  for (const d of n.decisions || []) (byConn[d.connection_id] ||= []).push(d);
+  const conns = Object.entries(byConn).map(([id, list]) => {
+    list.sort((a, b) => String(a.measured_at).localeCompare(String(b.measured_at)));
+    const d = list.at(-1), s = scenarioOf(id) || { title: `${d.feeder_train} → ${d.connecting_train}`, q: "" };
+    const label = (x) => x.decision === "HOLD" ? `HOLD ${x.hold_minutes} min` : "DEPART";
+    const trail = [...new Set(list.map(label))].join(" → ");
+    return { at: d.measured_at, html: `<div class="ev"><span class="ico">${d.decision === "HOLD" ? "⏸" : "➜"}</span><div>
+      <div class="head">${esc(s.title)} ${chip(d.decision === "HOLD" ? ["ok", label(d)] : ["bad", "DEPART · rerouted"])}</div>
+      <div class="small">${esc(s.q)} · connection agent, ${list.length} decision${list.length > 1 ? "s" : ""} this run: ${esc(trail)} · last ${hhmm(d.measured_at)}
+        ${s.see ? ` · <a href="?b=${s.see}" data-see="${s.see}">see passenger ${s.see}</a>` : ""}</div>
+      <div class="why">${esc(d.reasoning)}</div></div></div>` };
+  });
+  const taxis = (n.taxi_decisions || []).map((d) => ({ at: d.requested_at, html: `<div class="ev"><span class="ico">🚕</span><div>
+    <div class="head">Taxi for ${esc(d.booking_id)} at ${esc(d.station)} ${chip(["ok", d.decision])}</div>
+    <div class="small">Surge-aware taxi agent · ~${esc(d.fare_pln)} PLN · driver waits ${esc(d.driver_waits_min)} min · ${hhmm(d.requested_at)}
+      · <a href="?b=${esc(d.booking_id)}" data-see="${esc(d.booking_id)}">see passenger</a></div>
+    <div class="why">${esc(d.reasoning)}</div></div></div>` }));
+  const quiet = Object.entries(SCENARIOS).filter(([k]) => !Object.keys(byConn).some((id) => id.startsWith(k)))
+    .map(([, s]) => `<div class="ev"><span class="ico">✓</span><div><div class="head">${esc(s.title)} ${chip(["ok", "no action needed"])}</div>
+      <div class="small">${esc(s.q)} · <a href="?b=${s.see}" data-see="${s.see}">see passenger ${s.see}</a></div></div></div>`);
+  const cards = [...conns, ...taxis].sort((a, b) => String(b.at).localeCompare(String(a.at))).map((e) => e.html);
+  $("feed").innerHTML = [...cards, ...quiet].join("") || `<p class="empty">No decisions in this run yet.</p>`;
 }
 async function loadNetwork() {
   const r = await fetch("/api/network");
@@ -231,6 +252,8 @@ function select(b) {
 }
 document.addEventListener("click", async (e) => {
   const p = e.target.closest(".people button"); if (p) { $("b").value = p.dataset.b; select(p.dataset.b); return; }
+  const see = e.target.closest("[data-see]");
+  if (see) { e.preventDefault(); $("b").value = see.dataset.see; select(see.dataset.see); scrollTo({ top: 0, behavior: "smooth" }); return; }
   if (e.target.id !== "taxi") return;
   e.target.disabled = true;
   const r = await fetch(`/api/taxi/${encodeURIComponent(booking)}`, { method: "POST" });
