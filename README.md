@@ -1,0 +1,132 @@
+# Train Connection Guardian
+
+Live, position-based train delay prediction and AI connection decisions for passengers on multi-train
+trips — built on a Confluent Cloud **Streamhouse** with **Streaming Agents** and **Lightning Tables**.
+
+*Streamhouse AI Day hackathon entry. All data is synthetic; "Vistula Rail" is a fictional operator.*
+
+## What it does
+
+A passenger changing trains should never act on stale information.
+
+1. **Predicts delays from where the train is, not from the timetable.** Every train reports its position
+   every 5 seconds. Flink turns *distance left ÷ current speed* into a predicted arrival every minute.
+   Fast trains run 100+ km between stops, so this spots a delay ~20 minutes before the train would
+   miss a timetable point.
+2. **Decides whether the connecting train waits.** When a predicted delay breaks a transfer, a
+   **streaming agent** (Claude hosted in Confluent, `AI_RUN_AGENT`) decides **HOLD n min** or **DEPART**,
+   weighing the transferring passengers against everyone on the connecting train and *their* onward
+   connections, and writes what each group is told. It re-decides every minute as the prediction moves.
+3. **Tells everyone affected, including the knock-on.** Flink fans the decision out to every booking:
+   transfer passengers learn their train waits (or which train to take instead), passengers already on
+   the connecting train learn why it leaves late. Served per booking from **Lightning Tables** to the
+   *My trip* page, and to any AI assistant over the Real-Time Context Engine (MCP).
+
+## Architecture
+
+```
+generator (Python, Avro)                 Flink SQL (Confluent Cloud)
+ ├─ train_positions  every 5 s ──► train_eta            1-min TUMBLE: km left / avg speed → predicted delay
+ ├─ connections      per run   ─┐        │
+ └─ passenger_trips  per run   ─┼──► connection_risk     train_eta ⋈ connections, transfer no longer fits
+                                │        │
+                                │   connection_decisions AI_RUN_AGENT(connection_hold_agent) → HOLD/DEPART + messages
+                                │        │
+                                └──► passenger_updates   fan-out per booking: train status, connection, knock-on
+                                         │
+                       Lightning Tables (passenger_updates, train_eta, connection_decisions)
+                         ├─ My trip page (FastAPI, Lightning Query API)
+                         └─ RTCE MCP → Claude Code / any agent
+```
+
+| File | What |
+|---|---|
+| `generator/scenario.py` | Seeded scenario: VR 3510 hits a speed restriction → ~8 min late → VR 1402 connection at Warszawa Centralna at risk; VR 1402 carries 18 passengers with a 12-min onward change at Kraków; VR 2210 → VR 4417 at Poznań runs on time; VR 5730 runs slightly late |
+| `generator/produce.py` | Publishes the scenario (Avro via Schema Registry), `--loop` for back-to-back runs |
+| `sql/01-source-tables.sql` | `train_positions`, `connections`, `passenger_trips` |
+| `sql/02-train-eta.sql` | Position-based predicted arrival per train |
+| `sql/03-connection-risk.sql` | Connections whose transfer no longer fits |
+| `sql/04-agent.sql` | `connection_hold_agent` (CREATE AGENT on hosted Claude) |
+| `sql/05-connection-decisions.sql` | `AI_RUN_AGENT` streaming agent → parsed decision + messages |
+| `sql/06-passenger-updates.sql` | Per-booking fan-out (train status, connection, departure change) |
+| `app/` | *My trip* page over the Lightning Query API |
+| `tools/` | Flink SQL runner, Lightning enabler, credential card loader |
+
+## Setup
+
+Prerequisites: a Confluent Cloud account with a payment method, plus `git`, `uv`, `terraform`, and the
+Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com/confluentinc/quickstart-streamhouse#prerequisites)).
+
+1. **Base infrastructure** (environment, Kafka cluster, Flink pool, keys, and the hosted Claude model
+   `llm_textgen_model`) from Confluent's quickstart, ~10 minutes:
+
+   ```bash
+   git clone https://github.com/confluentinc/quickstart-streamhouse.git
+   cd quickstart-streamhouse
+   uv run deploy --lab agentic-pit-decisions
+   ```
+
+   It writes a credential card to `tmp/agentic-pit-decisions-card.env`.
+
+2. **This repo**: copy that card in as `card.env` (gitignored) and install:
+
+   ```bash
+   git clone https://github.com/mmatloka/streamhouse-ai-day-hackaton.git
+   cd streamhouse-ai-day-hackaton
+   cp ../quickstart-streamhouse/tmp/agentic-pit-decisions-card.env card.env   # Windows: copy ..\quickstart-streamhouse\tmp\agentic-pit-decisions-card.env card.env
+   uv sync
+   ```
+
+3. **Source tables, then data, then the pipeline:**
+
+   ```bash
+   uv run python -m tools.run_sql sql/01-source-tables.sql
+   uv run python -m generator.produce --loop          # leave running (new terminal for the rest)
+   uv run python -m tools.run_sql sql/02-train-eta.sql sql/03-connection-risk.sql sql/04-agent.sql sql/05-connection-decisions.sql sql/06-passenger-updates.sql
+   ```
+
+4. **Lightning Tables** on the outputs (needs your signed-in user):
+
+   ```bash
+   confluent login
+   uv run python -m tools.enable_lightning
+   ```
+
+   Or in the Console: **Topics** → **+ Enable** in the Lightning Tables column for `passenger_updates`,
+   `train_eta`, and `connection_decisions`.
+
+5. **My trip page**: `uv run python -m app.main` → <http://localhost:8002>. Demo bookings:
+   `VR-1001` (changes VR 3510 → VR 1402 at Warszawa), `VR-1079` (on VR 1402, onward to Zakopane),
+   `VR-1169` (on-time change at Poznań), `VR-1224` (VR 5730, slightly late).
+
+Optional — ask an AI assistant about live trips over MCP: in the quickstart checkout run
+`uv run setup-rtce`, then ask Claude Code *"Which passengers on VR 1402 need to know about a late departure?"*
+
+Tear down: `uv run destroy` in the quickstart checkout.
+
+## Schemas
+
+Source tables (Avro, registered by Flink from `sql/01-source-tables.sql`):
+
+```sql
+train_positions (train_id STRING, route STRING, next_station STRING, km_to_next_station DOUBLE,
+                 speed_kph DOUBLE, scheduled_arrival_next TIMESTAMP(3), run_id STRING,
+                 event_time TIMESTAMP(3), WATERMARK FOR event_time AS event_time - INTERVAL '5' SECOND)
+connections     (connection_id, station, feeder_train, connecting_train, connecting_route STRING,
+                 scheduled_departure TIMESTAMP(3), platform STRING, min_transfer_min INT, onward_slack_min INT,
+                 onward_train STRING, next_alternative_train STRING, next_alternative_departure TIMESTAMP(3),
+                 transfer_passengers INT, onboard_passengers INT, onboard_tight_onward INT, run_id STRING)
+passenger_trips (booking_id, passenger_name, leg1_train, transfer_station, leg2_train STRING,
+                 leg2_departure TIMESTAMP(3), run_id STRING)
+```
+
+Served table `passenger_updates`: `booking_id, passenger_name, run_id, train_id, kind
+(TRAIN_STATUS | CONNECTION | DEPARTURE_CHANGE), message, delay_min, decision, updated_at`.
+
+## Notes
+
+- `AI_RUN_AGENT` needs append-only input, so every pipeline table is append-only and connection load
+  counts arrive as a booking-system snapshot from the generator.
+- Lightning returns every version of a row; the page reads the newest per booking and kind, from the
+  latest generator run (`run_id`).
+- Times are generated in UTC and shown in Polish local time (UTC+1 in winter).

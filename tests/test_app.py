@@ -46,3 +46,16 @@ def test_rejects_malformed_booking_id_without_querying():
     fake = FakeLightning([])
     assert TestClient(create_app(fake)).get("/api/trip/x' OR '1'='1").status_code == 400
     assert fake.queries == []
+
+
+class BrokenLightning:
+    def query(self, sql):
+        import requests
+
+        raise requests.HTTPError("404 topic not enabled")
+
+
+def test_lightning_unavailable_is_503_with_hint():
+    r = TestClient(create_app(BrokenLightning())).get("/api/trip/VR-1001")
+    assert r.status_code == 503
+    assert "Lightning" in r.json()["detail"]

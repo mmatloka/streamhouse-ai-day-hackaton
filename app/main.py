@@ -16,7 +16,7 @@ from pathlib import Path
 import requests
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from tools.card import load_card
 
@@ -51,6 +51,11 @@ def _newest_per_kind(rows: list[dict]) -> dict[str, dict]:
 
 def create_app(lightning) -> FastAPI:
     app = FastAPI(title="Vistula Rail — My trip")
+
+    @app.exception_handler(requests.RequestException)
+    def lightning_down(_request, exc: requests.RequestException) -> JSONResponse:
+        detail = "Live data is unavailable: is Lightning enabled on passenger_updates, train_eta and connection_decisions?"
+        return JSONResponse({"detail": detail, "error": str(exc)[:200]}, status_code=503)
 
     @app.get("/")
     def index() -> FileResponse:
