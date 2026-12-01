@@ -69,7 +69,7 @@ def run_once(pub: Publisher, seed: int) -> None:
     for arrival in scenario.station_arrivals():
         pub.send("station_arrivals", arrival["train_id"], arrival)
     pub.flush()
-    log.info("run %s: %d connections, %d passengers published", scenario.run_id, 2, len(scenario.passengers()))
+    log.info("run %s: %d connections, %d passengers published", scenario.run_id, len(scenario.connections()), len(scenario.passengers()))
     end = scenario.start + scenario.duration()
     while (now := datetime.now(UTC)) < end:
         rows = scenario.positions(now)
