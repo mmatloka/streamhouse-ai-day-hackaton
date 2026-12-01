@@ -158,3 +158,11 @@ def test_trip_includes_latest_journey_forecast():
 
     body = TestClient(create_app(JourneyLightning(_trip(leg2="VR 1402")))).get("/api/trip/VR-1001").json()
     assert body["journey"]["headline"] == "Arrival in Kraków Główny 14:29 (+7 min)"
+
+
+def test_current_run_is_newest_measurement_not_largest_id():
+    from app.main import _current_run
+
+    etas = [{"run_id": "r12011040", "measured_at": "2026-12-01 11:00:00"},
+            {"run_id": "r1201110113", "measured_at": "2026-12-01 11:03:00"}]
+    assert _current_run(etas) == "r1201110113"

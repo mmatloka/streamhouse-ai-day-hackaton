@@ -57,8 +57,10 @@ ETA_QUERY = (
 
 
 def _current_run(etas: list[dict]) -> str | None:
-    """The generator run the trains are reporting now; run_ids sort by start time."""
-    return max((r["run_id"] for r in etas), default=None)
+    """The generator run the trains are reporting now: the run of the newest measurement."""
+    if not etas:
+        return None
+    return max(etas, key=lambda r: r.get("measured_at") or r.get("updated_at") or "")["run_id"]
 
 
 WALK_TO_TAXI_MIN = {"Warszawa Centralna": 6, "Poznań Główny": 4, "Katowice": 3}
