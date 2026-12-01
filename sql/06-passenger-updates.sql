@@ -41,9 +41,16 @@ UNION ALL
 SELECT
   p.booking_id, p.passenger_name, p.run_id, d.connecting_train AS train_id,
   CAST('DEPARTURE_CHANGE' AS STRING) AS kind,
-  d.onboard_message AS message,
+  CASE
+    WHEN p.leg2_train IS NULL THEN d.onboard_message
+    WHEN COALESCE(d.hold_minutes, 0) <= c.onward_slack_min - 2 THEN CONCAT(d.onboard_message, ' Your change to ', p.leg2_train,
+      ' at ', p.transfer_station, ' is still safe (', CAST(c.onward_slack_min - COALESCE(d.hold_minutes, 0) AS STRING), ' min to change).')
+    ELSE CONCAT(d.onboard_message, ' Your change to ', p.leg2_train, ' at ', p.transfer_station,
+      ' is at risk: staff at ', p.transfer_station, ' will direct you.')
+  END AS message,
   CAST(d.hold_minutes AS DOUBLE) AS delay_min,
   d.decision,
   d.measured_at AS updated_at
 FROM `connection_decisions` d
-JOIN `passenger_trips` p ON p.leg1_train = d.connecting_train AND p.run_id = d.run_id;
+JOIN `passenger_trips` p ON p.leg1_train = d.connecting_train AND p.run_id = d.run_id
+JOIN `connections` c ON c.connection_id = d.connection_id;

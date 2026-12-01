@@ -27,6 +27,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="+")
     ap.add_argument("--creds")
+    ap.add_argument("--replace", action="store_true", help="delete an existing statement of the same name first")
     args = ap.parse_args()
     c = load_card(args.creds)
     base = (f"{c['F1_FLINK_REST_ENDPOINT'].rstrip('/')}/sql/v1/organizations/{c['F1_ORGANIZATION_ID']}"
@@ -38,6 +39,12 @@ def main() -> None:
             name = f"tcg-{stem}-{i}"[:72].strip("-")
             body = {"name": name, "spec": {"statement": sql, "compute_pool_id": c["F1_COMPUTE_POOL_ID"],
                     "properties": {"sql.current-catalog": c["F1_CATALOG"], "sql.current-database": c["F1_DATABASE"]}}}
+            if args.replace:  # stop and delete the previous job of the same name first
+                requests.delete(f"{base}/{name}", auth=auth, timeout=30)
+                for _ in range(30):
+                    if requests.get(f"{base}/{name}", auth=auth, timeout=30).status_code == 404:
+                        break
+                    time.sleep(2)
             r = requests.post(base, json=body, auth=auth, timeout=30)
             if r.status_code == 409:
                 print(f"= {name}: already exists")
