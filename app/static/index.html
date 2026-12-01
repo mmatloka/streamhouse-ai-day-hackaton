@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vistula Rail — Journey Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --ink:#14171c; --muted:#5d6470; --line:#e2e5ea; --accent:#0b63ce; --accent2:#7a3cd6;
           --ok:#127a3e; --ok-bg:#e3f5ea; --warn:#9a5b00; --warn-bg:#fff1d6; --bad:#b42318; --bad-bg:#fde7e4; --map:#eef1f5; }
@@ -47,11 +49,10 @@
   .empty { color:var(--muted); }
   .grid2 { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:20px; margin-top:20px; }
   @media (max-width:800px) { .grid2 { grid-template-columns:1fr; } }
-  .map svg { width:100%; height:auto; display:block; background:var(--map); border-radius:12px; }
-  .map .route { stroke:var(--line); stroke-width:3; fill:none; } .map .route.live { stroke:var(--accent); opacity:.35; }
-  .map .station circle { fill:var(--card); stroke:var(--ink); stroke-width:1.5; } .map .station text { font-size:10px; fill:var(--muted); }
-  .map .train circle { stroke:var(--card); stroke-width:2; }
-  .map .train text { font-size:10px; font-weight:700; fill:var(--ink); }
+  #map { height:420px; border-radius:12px; overflow:hidden; background:var(--map); }
+  .leaflet-tooltip.stn-label { background:transparent; border:0; box-shadow:none; color:#14171c; font-weight:600; font-size:11px; text-shadow:0 0 3px #fff, 0 0 3px #fff; padding:0; }
+  .leaflet-tooltip.stn-label::before { display:none; }
+  .leaflet-tooltip.train-label { font-weight:700; font-size:11px; padding:2px 6px; border-radius:6px; }
   table { width:100%; border-collapse:collapse; font-size:14px; } td { padding:8px 0; border-top:1px solid var(--line); vertical-align:top; }
   td:last-child { text-align:right; } .small { color:var(--muted); font-size:12px; }
   .feed { display:grid; gap:10px; }
@@ -86,7 +87,7 @@
 
   <div class="grid2">
     <section class="card map"><h2>Network map · live</h2><div id="map"></div>
-      <div class="legend"><span><i style="background:var(--ok)"></i>on time</span><span><i style="background:var(--warn)"></i>late</span><span><i style="background:var(--bad)"></i>15+ min late</span><span>dashed: connecting trains waiting at the hub</span></div></section>
+      <div class="legend"><span><i style="background:var(--ok)"></i>on time</span><span><i style="background:var(--warn)"></i>late</span><span><i style="background:var(--bad)"></i>15+ min late</span><span>blue: live trains' routes · dashed purple: connecting trains waiting at the hub · map © OpenStreetMap</span></div></section>
     <section class="card"><h2>Trains right now</h2><div id="board"><p class="empty">Loading…</p></div></section>
   </div>
 
@@ -170,25 +171,40 @@ const ROUTES = { "VR 3510": ["Gdańsk Główny", "Warszawa Centralna"], "VR 2210
   "VR 5730": ["Wrocław Główny", "Katowice"], "VR 6305": ["Olsztyn Główny", "Warszawa Centralna"], "VR 2840": ["Kraków Płaszów", "Katowice"] };
 const WAITING = { "VR 1402": ["Warszawa Centralna", "Kraków Główny"], "VR 6120": ["Kraków Główny", "Zakopane"],
   "VR 4417": ["Poznań Główny", "Wrocław Główny"], "VR 1680": ["Warszawa Centralna", "Lublin Główny"] };
-const W = 520, H = 470;
-const xy = ([lat, lon]) => [((lon - 14) / (24.2 - 14)) * (W - 60) + 30, ((55 - lat) / (55 - 49)) * (H - 40) + 20];
 const km = ([a, b], [c, d]) => { const R = 6371, r = Math.PI / 180, x = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
-const color = (d) => d >= 15 ? "var(--bad)" : d >= 2 ? "var(--warn)" : "var(--ok)";
+const COLORS = { ok: "#16a34a", warn: "#d97706", bad: "#dc2626", route: "#0b63ce", wait: "#7a3cd6" };
+const colorOf = (d) => d >= 15 ? COLORS.bad : d >= 2 ? COLORS.warn : COLORS.ok;
+let map = null; const trainMarkers = {};
+
+function initMap() {
+  map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.25 }).fitBounds([[49.15, 14.3], [54.6, 23.0]]);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 12,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+  for (const [a, b] of Object.values(ROUTES)) L.polyline([STATIONS[a], STATIONS[b]], { color: COLORS.route, weight: 4, opacity: .55 }).addTo(map);
+  for (const [a, b] of Object.values(WAITING)) L.polyline([STATIONS[a], STATIONS[b]], { color: COLORS.wait, weight: 3, opacity: .6, dashArray: "6 8" }).addTo(map);
+  for (const [name, pos] of Object.entries(STATIONS)) {
+    if (name === "Kraków Płaszów") continue;
+    L.circleMarker(pos, { radius: 5, color: "#14171c", weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(map)
+      .bindTooltip(name.replace(" Główny", "").replace(" Centralna", ""), { permanent: true, direction: "right", className: "stn-label", offset: [6, 0] });
+  }
+}
 
 function renderMap(trains) {
-  const live = Object.fromEntries(trains.map((t) => [t.train_id, t]));
-  const seg = (a, b, cls, dash) => { const [x1, y1] = xy(STATIONS[a]), [x2, y2] = xy(STATIONS[b]); return `<line class="route ${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash ? 'stroke-dasharray="6 6"' : ""}/>`; };
-  const routes = Object.entries(ROUTES).map(([id, [a, b]]) => seg(a, b, live[id] ? "live" : "", false)).join("")
-    + Object.values(WAITING).map(([a, b]) => seg(a, b, "", true)).join("");
-  const stations = Object.entries(STATIONS).filter(([n]) => n !== "Kraków Płaszów").map(([n, p]) => { const [x, y] = xy(p);
-    return `<g class="station"><circle cx="${x}" cy="${y}" r="4.5"/><text x="${x + 7}" y="${y + 3}">${esc(n.replace(" Główny", "").replace(" Centralna", ""))}</text></g>`; }).join("");
-  const dots = trains.filter((t) => ROUTES[t.train_id]).map((t) => {
+  if (!window.L) { $("map").innerHTML = `<p class="empty">Map unavailable offline.</p>`; return; }
+  if (!map) initMap();
+  const seen = new Set();
+  for (const t of trains.filter((x) => ROUTES[x.train_id])) {
     const [a, b] = ROUTES[t.train_id], A = STATIONS[a], B = STATIONS[b];
     const f = Math.max(0, Math.min(1, Number(t.km_to_next_station) / km(A, B)));
-    const [xa, ya] = xy(A), [xb, yb] = xy(B), x = xb + (xa - xb) * f, y = yb + (ya - yb) * f, d = Number(t.predicted_delay_min);
-    return `<g class="train"><circle cx="${x}" cy="${y}" r="8" fill="${color(d)}"/>
-      <text x="${x + 11}" y="${y - 8}">${esc(t.train_id)}${d >= 2 ? ` +${Math.round(d)}′` : ""}</text></g>`; }).join("");
-  $("map").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Schematic map of the demo rail network with live train positions">${routes}${stations}${dots}</svg>`;
+    const pos = [B[0] + (A[0] - B[0]) * f, B[1] + (A[1] - B[1]) * f], d = Number(t.predicted_delay_min);
+    const label = `🚆 ${t.train_id}${d >= 2 ? ` +${Math.round(d)} min` : " on time"}`;
+    let m = trainMarkers[t.train_id];
+    if (!m) m = trainMarkers[t.train_id] = L.circleMarker(pos, { radius: 9, weight: 3, color: "#fff", fillOpacity: 1 }).addTo(map)
+      .bindTooltip(label, { permanent: true, direction: "top", className: "train-label", offset: [0, -8] });
+    m.setLatLng(pos).setStyle({ fillColor: colorOf(d) }).setTooltipContent(label);
+    seen.add(t.train_id);
+  }
+  for (const [id, m] of Object.entries(trainMarkers)) if (!seen.has(id)) { m.remove(); delete trainMarkers[id]; }
 }
 
 // ---------- Board + decisions feed ----------
