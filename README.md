@@ -132,7 +132,7 @@ cd ..
 git clone https://github.com/mmatloka/streamhouse-ai-day-hackaton.git
 cd streamhouse-ai-day-hackaton
 cp ../quickstart-streamhouse/tmp/agentic-pit-decisions-card.env card.env
-# Windows PowerShell: copy ..quickstart-streamhouse	mpgentic-pit-decisions-card.env card.env
+# Windows PowerShell: copy ..\quickstart-streamhouse\tmp\agentic-pit-decisions-card.env card.env
 uv sync
 ```
 
