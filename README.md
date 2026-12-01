@@ -88,62 +88,128 @@ generator (Python, Avro)                 Flink SQL (Confluent Cloud)
 
 ## Setup
 
-Prerequisites: a Confluent Cloud account with a payment method, plus `git`, `uv`, `terraform`, and the
-Confluent CLI (install steps: [quickstart-streamhouse README](https://github.com/confluentinc/quickstart-streamhouse#prerequisites)).
+About 20 minutes end to end. Commands work in macOS/Linux shells and Windows PowerShell (Windows variants noted).
 
-1. **Base infrastructure** (environment, Kafka cluster, Flink pool, keys, and the hosted Claude model
-   `llm_textgen_model`) from Confluent's quickstart, ~10 minutes:
+### 0. Prerequisites
 
-   ```bash
-   git clone https://github.com/confluentinc/quickstart-streamhouse.git
-   cd quickstart-streamhouse
-   uv run deploy --lab agentic-pit-decisions
-   ```
+- A [Confluent Cloud](https://confluent.cloud) account **with a payment method** (Billing & payment → Payment details →
+  Add credit card; new accounts get free credit). Without one, creating the cluster fails with `402 Payment Required`.
+- `git`, [`uv`](https://docs.astral.sh/uv/), `terraform`, and the Confluent CLI. Install steps for Mac and Windows:
+  [quickstart-streamhouse prerequisites](https://github.com/confluentinc/quickstart-streamhouse#prerequisites).
 
-   It writes a credential card to `tmp/agentic-pit-decisions-card.env`. It also creates three F1 demo
-   tables (`car_telemetry`, `race_standings`, `driver_race_history`) that this project doesn't use;
-   drop them in the SQL workspace if you want a clean Stream Lineage.
+### 1. Base infrastructure (Confluent's quickstart, ~10 minutes)
 
-2. **This repo**: copy that card in as `card.env` (gitignored) and install:
+Creates the environment, Kafka cluster, Schema Registry, Flink compute pool, API keys, and the hosted Claude model
+`llm_textgen_model`.
 
-   ```bash
-   cd ..
-   git clone https://github.com/mmatloka/streamhouse-ai-day-hackaton.git
-   cd streamhouse-ai-day-hackaton
-   cp ../quickstart-streamhouse/tmp/agentic-pit-decisions-card.env card.env   # Windows: copy ..\quickstart-streamhouse\tmp\agentic-pit-decisions-card.env card.env
-   uv sync
-   ```
+```bash
+git clone https://github.com/confluentinc/quickstart-streamhouse.git
+cd quickstart-streamhouse
+confluent login                                  # opens the browser if you sign in with SSO
+uv run deploy --lab agentic-pit-decisions
+```
 
-3. **Source tables, then data, then the pipeline:**
+Deploy asks:
+- **Email (Enter to skip)**: press Enter if `confluent login` succeeded, otherwise type your email and password.
+- **Deploy into an existing environment?**: press Enter for a new one.
+- **Ready to deploy …? (y/n)**: `y`.
 
-   ```bash
-   uv run python -m tools.run_sql sql/00-model.sql sql/01-source-tables.sql
-   uv run python -m generator.produce --loop          # leave running (new terminal for the rest)
-   uv run python -m tools.run_sql sql/02-train-eta.sql sql/03-connection-risk.sql sql/04-agent.sql sql/05-connection-decisions.sql sql/06-passenger-updates.sql sql/07-taxi.sql sql/08-journey-forecast.sql
-   ```
+At the end it prints your **catalog** (environment) and **database** (cluster) names and writes a credential card
+to `tmp/agentic-pit-decisions-card.env`. If it stops with a network error, run the same command again: it continues
+where it left off.
 
-4. **Lightning Tables** on the outputs (needs your signed-in user):
+It also creates three F1 demo tables this project doesn't use. For a clean Stream Lineage, drop them in the Console's
+Flink SQL workspace (catalog and database as printed):
 
-   ```bash
-   confluent login
-   uv run python -m tools.enable_lightning
-   ```
+```sql
+DROP TABLE `car_telemetry`; DROP TABLE `race_standings`; DROP TABLE `driver_race_history`;
+```
 
-   Or in the Console: **Topics** → **+ Enable** in the Lightning Tables column for `passenger_updates`,
-   `train_eta`, `connection_decisions`, `passenger_trips`, `taxi_decisions`, `taxi_pickups`, and `journey_forecast`.
+### 2. This repo
 
-5. **Journey Tracker page**: `uv run python -m app.main` → <http://localhost:8002>. It tracks the
-   door-to-door journey of any of the 380 synthetic passengers; the page lists one per kind of journey, e.g.
-   `VR-1244` (Olsztyn → Lublin: VR 6305 breaks down, the agent lets VR 1680 go and routes the passenger via
-   the fastest alternative, IC 3520 via Dęblin, with the new arrival time). Also:
-   `VR-1001` (changes VR 3510 → VR 1402 at Warszawa), `VR-1079` (on VR 1402, onward to Zakopane),
-   `VR-1039` (ends in Warszawa: order a taxi that follows the train's live arrival),
-   `VR-1169` (on-time change at Poznań), `VR-1224` (VR 5730, slightly late).
+```bash
+cd ..
+git clone https://github.com/mmatloka/streamhouse-ai-day-hackaton.git
+cd streamhouse-ai-day-hackaton
+cp ../quickstart-streamhouse/tmp/agentic-pit-decisions-card.env card.env
+# Windows PowerShell: copy ..\quickstart-streamhouse	mpgentic-pit-decisions-card.env card.env
+uv sync
+```
 
-Optional — ask an AI assistant about live trips over MCP: in the quickstart checkout run
-`uv run setup-rtce`, then ask Claude Code *"Which passengers on VR 1402 need to know about a late departure?"*
+`card.env` holds API keys: it is gitignored, never commit it.
 
-Tear down: `uv run destroy` in the quickstart checkout.
+### 3. Source tables, data, and the Flink pipeline
+
+```bash
+uv run python -m tools.run_sql sql/00-model.sql sql/01-source-tables.sql
+```
+
+In a **second terminal** (same folder), start the generator and leave it running. Each run is ~50 minutes of
+real-time traffic and then starts over:
+
+```bash
+uv run python -m generator.produce --loop
+```
+
+Back in the first terminal, start the pipeline and the two agents:
+
+```bash
+uv run python -m tools.run_sql sql/02-train-eta.sql sql/03-connection-risk.sql sql/04-agent.sql sql/05-connection-decisions.sql sql/06-passenger-updates.sql sql/07-taxi.sql sql/08-journey-forecast.sql
+```
+
+Every statement should print `✓ … RUNNING` or `✓ … COMPLETED`. Rerunning is safe; a statement that failed earlier
+is reported, and `--replace` resubmits it.
+
+### 4. Enable Lightning Tables
+
+Only now: the output topics exist once the step 3 jobs are running. The app reads these seven topics through
+Lightning: `passenger_updates`, `train_eta`, `connection_decisions`, `passenger_trips`, `journey_forecast`,
+`taxi_decisions`, `taxi_pickups`.
+
+**Console** (recommended):
+
+1. Open [confluent.cloud](https://confluent.cloud) → **Environments** → your environment (the catalog name from
+   step 1, e.g. `streamhouse-xxxxxxxx-env`) → your cluster (`streamhouse-xxxxxxxx-cluster`) → **Topics**.
+2. In the **Lightning Tables** column, click **+ Enable** next to each of the seven topics, then **Enable** in the
+   dialog.
+3. Wait a minute or two until the dialog says **Lightning Table is enabled**, then **Done**.
+
+**Or from the CLI** (your signed-in user; an API key isn't allowed to do this):
+
+```bash
+confluent login
+uv run python -m tools.enable_lightning
+```
+
+### 5. Open the Journey Tracker
+
+```bash
+uv run python -m app.main
+```
+
+Open <http://localhost:8002> and pick a passenger. Flink commits to Lightning once a minute, so allow about
+2 minutes after starting the generator for the first predictions and about 3 for the agents' first decisions.
+Sections whose topic has no Lightning yet simply stay hidden.
+
+Passengers worth following (one per scenario, listed on the page):
+
+| Booking | Journey | What happens |
+|---|---|---|
+| `VR-1244` | Olsztyn → Lublin, change at Warszawa | VR 6305 breaks down (~27 min late); VR 1680 can't wait; the agent routes the passenger via IC 3520 (+35 min) |
+| `VR-1001` | Gdańsk → Kraków, change at Warszawa | VR 3510 ~8 min late; the agent holds VR 1402 for 7 min |
+| `VR-1079` | Warszawa → Zakopane, change at Kraków | Knock-on: VR 1402 leaves 7 min late, the change to VR 6120 is still safe |
+| `VR-1296` | Warszawa → Lublin on VR 1680 | Departs on time: the agent didn't hold it for the broken-down train |
+| `VR-1039` | Gdańsk → Warszawa, then taxi home | Order a taxi: the taxi agent books before the surge; pickup follows the train |
+| `VR-1169` | Szczecin → Wrocław, change at Poznań | Everything on time, no decision needed |
+
+### Optional: ask an AI assistant over MCP
+
+In the quickstart checkout, `uv run setup-rtce` registers the Real-Time Context Engine with Claude Code. Then ask,
+for example, *"Which passengers on VR 1402 need to know about a late departure?"*
+
+### Tear down
+
+Stop the generator and the app (Ctrl+C), then in the quickstart checkout run `uv run destroy` and answer `y`.
 
 ## Schemas
 
